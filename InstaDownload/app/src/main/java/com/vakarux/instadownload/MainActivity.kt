@@ -1023,16 +1023,31 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                     ) { Text(stringResource(R.string.choose_folder_button)) }
                     SettingsHeading(stringResource(R.string.download_quality_heading))
-                    DownloadQuality.entries.forEach { option ->
-                        SettingsRadio(
-                            stringResource(option.labelRes),
-                            stringResource(option.descriptionRes),
-                            quality == option
-                        ) {
-                            quality = option
-                            settings.quality = option
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                        DownloadQuality.entries.forEachIndexed { i, option ->
+                            SegmentedButton(
+                                selected = quality == option,
+                                onClick = {
+                                    quality = option
+                                    settings.quality = option
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(i, DownloadQuality.entries.size),
+                                colors = SegmentedButtonDefaults.colors(
+                                    activeContainerColor = MaterialTheme.colorScheme.primary,
+                                    activeContentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                                icon = {},
+                                label = { Text(stringResource(option.labelRes), maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+                            )
                         }
                     }
+                    Text(
+                        stringResource(quality.descriptionRes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
                     if (quality == DownloadQuality.CUSTOM) {
                         var expanded by remember { mutableStateOf(false) }
                         ExposedDropdownMenuBox(

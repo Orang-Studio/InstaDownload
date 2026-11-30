@@ -15,9 +15,9 @@
 
     <string name="quality_auto_label">Auto</string>
     <string name="quality_auto_description">Use Data Saver quality when Android Data Saver is on</string>
-    <string name="quality_data_saver_label">Data Saver</string>
+    <string name="quality_data_saver_label">Saver</string>
     <string name="quality_data_saver_description">Use the smallest rendition Instagram provides</string>
-    <string name="quality_best_label">Best quality</string>
+    <string name="quality_best_label">Best</string>
     <string name="quality_best_description">Use the highest-quality rendition available</string>
     <string name="quality_custom_label">Custom</string>
     <string name="quality_custom_description">Pick a custom resolution. If one isn\'t found, uses the nearest.</string>
