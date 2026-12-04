@@ -85,7 +85,11 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -262,7 +266,7 @@ private fun DownloadRow(
     val handleClipboardLabel = stringResource(R.string.handle_clipboard_label)
     val captionClipboardLabel = stringResource(R.string.caption_clipboard_label)
     var captionExpanded by remember(record.uri) { mutableStateOf(false) }
-    var captionHasOverflow by remember(record.uri) { mutableStateOf(false) }
+    var captionCut by remember(record.uri) { mutableStateOf<Int?>(null) }
     val captionScrollState = rememberScrollState()
     val exists by produceState<Boolean?>(null, record.uri) {
         value = withContext(Dispatchers.IO) { DownloadedFiles.exists(context, record) }
@@ -304,12 +308,28 @@ private fun DownloadRow(
                             )
                         )
                     )
+                    val link = SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    val toggleLabel = stringResource(if (captionExpanded) R.string.show_less_label else R.string.show_more_label)
                     Text(
-                        caption ?: stringResource(R.string.no_caption),
+                        when {
+                            caption == null -> AnnotatedString(stringResource(R.string.no_caption))
+                            captionExpanded && captionCut != null -> buildAnnotatedString {
+                                append(caption); append(" "); withStyle(link) { append(toggleLabel) }
+                            }
+                            captionCut != null -> buildAnnotatedString {
+                                append(caption.take(captionCut!!).trimEnd { !it.isLetterOrDigit() }); append("… ")
+                                withStyle(link) { append(toggleLabel) }
+                            }
+                            else -> AnnotatedString(caption)
+                        },
                         maxLines = if (captionExpanded) Int.MAX_VALUE else 3,
                         overflow = if (captionExpanded) TextOverflow.Clip else TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        onTextLayout = { captionHasOverflow = it.hasVisualOverflow },
+                        onTextLayout = {
+                            if (!captionExpanded && it.hasVisualOverflow) captionCut =
+                                captionCut?.let { cut -> (cut - 3).coerceAtLeast(0) }
+                                    ?: (it.getLineEnd(2, visibleEnd = true) - 14).coerceAtLeast(0)
+                        },
                         modifier = Modifier
                             .padding(top = 2.dp)
                             .then(
@@ -333,20 +353,6 @@ private fun DownloadRow(
                                 )
                             )
                     )
-                    if (caption != null && (captionHasOverflow || captionExpanded)) {
-                        TextButton(
-                            onClick = { captionExpanded = !captionExpanded },
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.heightIn(min = 28.dp)
-                        ) {
-                            Text(
-                                stringResource(
-                                    if (captionExpanded) R.string.show_less_label else R.string.show_more_label
-                                ),
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
-                    }
                     val details = listOfNotNull(
                         meta?.song,
                         meta?.takenAtSec?.takeIf { it > 0 }
