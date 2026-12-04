@@ -12,7 +12,7 @@ android {
         minSdk = 24  // Android 7.0 (Nougat)
         targetSdk = 36
         versionCode = 24
-        versionName = "3.1.2"
+        versionName = "3.1.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
