@@ -53,6 +53,10 @@ data class ProfilePost(
 
 class ProfilePage(val posts: List<ProfilePost>, val nextCursor: String?, val profilePicUrl: String?)
 
+data class Highlight(val id: String, val title: String, val coverUrl: String?) {
+    val url get() = "https://www.instagram.com/stories/highlights/$id/"
+}
+
 private class StaleQueryException(message: String) : Exception(message)
 
 object InstagramDownloader {
@@ -61,7 +65,10 @@ object InstagramDownloader {
         "(?:instagram\\.com|instagr\\.am)/(reel|reels|p|tv)/([A-Za-z0-9_-]+)"
     )
     private val STORY_REGEX = Pattern.compile(
-        "(?:instagram\\.com|instagr\\.am)/stories/([A-Za-z0-9._]+)/([0-9]+)"
+        "(?:instagram\\.com|instagr\\.am)/stories/(?!highlights/)([A-Za-z0-9._]+)/([0-9]+)"
+    )
+    private val HIGHLIGHT_REGEX = Pattern.compile(
+        "(?:instagram\\.com|instagr\\.am)/stories/highlights/([0-9]+)"
     )
     private val PROFILE_REGEX = Pattern.compile(
         "^https?://(?:www\\.)?(?:instagram\\.com|instagr\\.am)/([A-Za-z0-9_.]+)/?(?:[?#].*)?$"
@@ -96,6 +103,7 @@ object InstagramDownloader {
     private const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:157.0) Gecko/20100101 Firefox/157.0"
     private const val IG_APP_ID = "936619743392459"
     private const val PROFILE_QUERY = "PolarisLoggedOutDesktopWWWProfilePostsTabContentQuery_connection"
+    private const val HIGHLIGHTS_QUERY = "PolarisProfileStoryHighlightsTrayContentQuery"
     private const val IG_EPOCH_MS = 1314220021721L
 
     private var lsd: String? = null
@@ -108,6 +116,12 @@ object InstagramDownloader {
         session: IgSession? = null,
         allStories: Boolean = false,
     ): List<MediaResult> {
+        HIGHLIGHT_REGEX.matcher(postUrl).takeIf { it.find() }?.group(1)?.let { id ->
+            val s = session ?: throw UnsupportedOperationException(
+                "Highlights are login-only. Tap Log in to Instagram, then try again."
+            )
+            return highlightReel(id, s, targetWidth)
+        }
         extractStoryMediaId(postUrl)?.let { mediaId ->
             val s = session ?: throw UnsupportedOperationException(
                 "Stories are login-only. Tap Log in to Instagram, then try again."
@@ -156,22 +170,8 @@ object InstagramDownloader {
 
     private fun storyReel(storyUrl: String, mediaId: String, session: IgSession, targetWidth: Int): List<MediaResult>? {
         val username = STORY_REGEX.matcher(storyUrl).takeIf { it.find() }?.group(1) ?: return null
-        val html = sessionClient.newCall(
-            Request.Builder()
-                .url("https://www.instagram.com/stories/$username/?r=1")
-                .header("User-Agent", DESKTOP_UA)
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .header("Sec-Fetch-Dest", "document")
-                .header("Sec-Fetch-Mode", "navigate")
-                .header("Cookie", sessionCookie(session))
-                .get().build()
-        ).execute().use { it.body?.string() } ?: return null
-
-        val items = Regex("""<script\b[^>]*\bdata-sjs[^>]*>(\{.+?\})</script>""", RegexOption.DOT_MATCHES_ALL)
-            .findAll(html)
-            .filter { it.groupValues[1].contains("xdt_api__v1__feed__reels_media") }
-            .mapNotNull { runCatching { findKey(JSONObject(it.groupValues[1]), "xdt_api__v1__feed__reels_media") }.getOrNull() }
-            .firstNotNullOfOrNull { (it as? JSONObject)?.optJSONArray("reels_media")?.optJSONObject(0)?.optJSONArray("items") }
+        val items = (storyPageData("stories/$username/?r=1", "xdt_api__v1__feed__reels_media", session) as? JSONObject)
+            ?.optJSONArray("reels_media")?.optJSONObject(0)?.optJSONArray("items")
             ?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }
             ?.takeIf { list -> list.any { it.optString("pk") == mediaId } }
             ?: return null
@@ -184,6 +184,101 @@ object InstagramDownloader {
                 meta = postMeta(item, InstagramPostRef("p", "")).copy(url = "https://www.instagram.com/stories/$username/$pk/"),
             )
         }.ifEmpty { null }
+    }
+
+    private fun highlightReel(id: String, session: IgSession, targetWidth: Int): List<MediaResult> {
+        val reel = (storyPageData("stories/highlights/$id/", "xdt_api__v1__feed__reels_media__connection", session) as? JSONObject)
+            ?.optJSONArray("edges")?.optJSONObject(0)?.optJSONObject("node")
+            ?: throw Exception("Could not load this highlight. It may be deleted, or your session expired (log in again).")
+        val items = reel.optJSONArray("items") ?: JSONArray()
+        return (0 until items.length()).mapNotNull { items.optJSONObject(it) }.mapNotNull { item ->
+            reel.optJSONObject("user")?.optString("username")?.takeIf { it.isNotBlank() }?.let { name ->
+                item.put("user", (item.optJSONObject("user") ?: JSONObject()).put("username", name))
+            }
+            extractSingleStoryItem(item, targetWidth)?.copy(
+                baseName = postBaseName(item, item.optString("code").ifBlank { item.optString("pk") }),
+                meta = postMeta(item, InstagramPostRef("stories/highlights", id)),
+            )
+        }.ifEmpty { throw Exception("This highlight has no downloadable media") }
+    }
+
+    private fun storyPageData(path: String, key: String, session: IgSession): Any? {
+        val html = sessionHtml(path, session) ?: return null
+        return Regex("""<script\b[^>]*\bdata-sjs[^>]*>(\{.+?\})</script>""", RegexOption.DOT_MATCHES_ALL)
+            .findAll(html)
+            .filter { it.groupValues[1].contains(key) }
+            .firstNotNullOfOrNull { runCatching { findKey(JSONObject(it.groupValues[1]), key) }.getOrNull() }
+    }
+
+    private fun sessionHtml(path: String, session: IgSession): String? =
+        sessionClient.newCall(
+            Request.Builder()
+                .url("https://www.instagram.com/$path")
+                .header("User-Agent", DESKTOP_UA)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .header("Sec-Fetch-Dest", "document")
+                .header("Sec-Fetch-Mode", "navigate")
+                .header("Cookie", sessionCookie(session))
+                .get().build()
+        ).execute().use { it.body?.string() }
+
+    fun hasActiveStory(username: String, session: IgSession): Boolean =
+        ((storyPageData("stories/$username/?r=1", "xdt_api__v1__feed__reels_media", session) as? JSONObject)
+            ?.optJSONArray("reels_media")?.length() ?: 0) > 0
+
+    fun fetchHighlights(username: String, session: IgSession, settings: AppSettings): List<Highlight> {
+        val html = sessionHtml("$username/", session) ?: throw Exception("Profile page: empty body")
+        val token = { name: String -> Regex(""""$name",\[\],\{"token":"([^"]+)"""").find(html)?.groupValues?.get(1) }
+        val dtsg = token("DTSGInitialData") ?: throw Exception("Session expired, log in again")
+        val pageLsd = token("LSD").orEmpty()
+        val userId = Regex(""""profile_id":"(\d+)"""").find(html)?.groupValues?.get(1)
+            ?: throw Exception("Could not find @$username")
+        settings.highlightsQuery?.let { cached ->
+            queryHighlights(userId, cached, pageLsd, dtsg, session)?.let { return it }
+        }
+        val fresh = discoverQuery(html, HIGHLIGHTS_QUERY)
+        settings.highlightsQuery = fresh
+        return queryHighlights(userId, fresh, pageLsd, dtsg, session)
+            ?: throw Exception("Could not load highlights for @$username")
+    }
+
+    private fun queryHighlights(userId: String, query: String, pageLsd: String, dtsg: String, session: IgSession): List<Highlight>? {
+        val text = sessionClient.newCall(
+            Request.Builder()
+                .url("https://www.instagram.com/api/graphql")
+                .header("User-Agent", DESKTOP_UA)
+                .header("X-IG-App-ID", IG_APP_ID)
+                .header("X-CSRFToken", session.csrfToken.orEmpty())
+                .header("X-FB-LSD", pageLsd)
+                .header("X-FB-Friendly-Name", HIGHLIGHTS_QUERY)
+                .header("X-ASBD-ID", "359341")
+                .header("Origin", "https://www.instagram.com")
+                .header("Sec-Fetch-Dest", "empty")
+                .header("Sec-Fetch-Mode", "cors")
+                .header("Sec-Fetch-Site", "same-origin")
+                .header("Cookie", sessionCookie(session))
+                .post(
+                    FormBody.Builder()
+                        .add("lsd", pageLsd)
+                        .add("fb_dtsg", dtsg)
+                        .add("fb_api_caller_class", "RelayModern")
+                        .add("fb_api_req_friendly_name", HIGHLIGHTS_QUERY)
+                        .add("server_timestamps", "true")
+                        .add("variables", JSONObject().put("user_id", userId).toString())
+                        .add("doc_id", query.substringBefore('\n'))
+                        .build()
+                ).build()
+        ).execute().use { it.body?.string().orEmpty() }
+        val edges = runCatching { JSONObject(text) }.getOrNull()
+            ?.optJSONObject("data")?.optJSONObject("highlights")?.optJSONArray("edges") ?: return null
+        return (0 until edges.length()).mapNotNull { edges.optJSONObject(it)?.optJSONObject("node") }.map { node ->
+            Highlight(
+                id = node.optString("id").removePrefix("highlight:"),
+                title = node.optString("title"),
+                coverUrl = node.optJSONObject("cover_media")?.optJSONObject("cropped_image_version")
+                    ?.optString("url")?.takeIf { it.isNotBlank() },
+            )
+        }
     }
 
     private fun findKey(value: Any?, key: String): Any? {
@@ -304,7 +399,7 @@ object InstagramDownloader {
                 settings.profileQuery = null
             }
         }
-        val fresh = discoverProfileQuery(html ?: profileHtml(username))
+        val fresh = discoverQuery(html ?: profileHtml(username), PROFILE_QUERY)
         settings.profileQuery = fresh
         return try {
             queryProfile(username, cursor, fresh)
@@ -342,11 +437,11 @@ object InstagramDownloader {
         return html
     }
 
-    private fun discoverProfileQuery(html: String): String {
+    private fun discoverQuery(html: String, name: String): String {
         var docId: String? = null
         var providedVariables: List<String>? = null
-        val docRegex = Regex(""""${PROFILE_QUERY}_instagramRelayOperation",\[\],\(function\([^)]*\)\{\w+\.exports="(\d+)"""")
-        val varsRegex = Regex("""name:"$PROFILE_QUERY",operationKind:"query",text:null,providedVariables:\{([^}]*)\}""")
+        val docRegex = Regex(""""${name}_instagramRelayOperation",\[\],\(function\([^)]*\)\{\w+\.exports="(\d+)"""")
+        val varsRegex = Regex("""name:"$name",operationKind:"query",text:null(?:,providedVariables:\{([^}]*)\})?""")
         Regex("""https:\\?/\\?/static\.cdninstagram\.com\\?/rsrc\.php\\?/[^"]+?\.js[^"]*""").findAll(html)
             .map { it.value.replace("\\/", "/") }.distinct().toList().asReversed()
             .forEach { jsUrl ->
@@ -359,7 +454,7 @@ object InstagramDownloader {
                 providedVariables = providedVariables ?: varsRegex.find(js)?.groupValues?.get(1)
                     ?.let { Regex("__relay_internal__pv__\\w+").findAll(it).map { m -> m.value }.distinct().toList() }
             }
-        return "${docId ?: throw Exception("Could not find Instagram's profile posts query")}\n" +
+        return "${docId ?: throw Exception("Could not find Instagram's $name")}\n" +
             providedVariables.orEmpty().joinToString(",")
     }
 

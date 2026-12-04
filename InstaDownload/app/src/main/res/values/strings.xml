@@ -30,6 +30,8 @@
     <string name="url_field_placeholder">https://www.instagram.com/reel/...</string>
     <string name="paste_clipboard_description">Paste from clipboard</string>
 
+    <string name="highlights_login_hint">Log in to Instagram in Settings to see highlights</string>
+    <string name="highlights_error_format">Could not load highlights: %1$s</string>
     <string name="story_login_title">Stories require a login</string>
     <string name="story_login_body">Only logged-in accounts can see Stories on Instagram. You sign in here in the app, so your details never leave your device. Reels and posts download as usual, no login.</string>
     <string name="login_title">Logging in</string>

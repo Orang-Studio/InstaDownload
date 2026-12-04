@@ -54,6 +54,10 @@ class AppSettings(context: Context) {
         get() = prefs.getString("profile_query", null)
         set(value) = prefs.edit().putString("profile_query", value).apply()
 
+    var highlightsQuery: String?
+        get() = prefs.getString("highlights_query", null)
+        set(value) = prefs.edit().putString("highlights_query", value).apply()
+
     var profileTreeUri: String?
         get() = prefs.getString("profile_tree_uri", null)
         set(value) = prefs.edit().putString("profile_tree_uri", value).apply()

@@ -71,9 +71,9 @@ import java.util.regex.Pattern
 import kotlin.math.roundToLong
 
 // Instagram brand gradient colors
-private val IgPurple = Color(0xFF833AB4)
+internal val IgPurple = Color(0xFF833AB4)
 internal val IgPink   = Color(0xFFE1306C)
-private val IgOrange = Color(0xFFF77737)
+internal val IgOrange = Color(0xFFF77737)
 
 // Dark equivalents (desaturated per MD3 dark mode guidance)
 private val IgPurpleDark = Color(0xFF2D1B2E)
@@ -905,7 +905,12 @@ class MainActivity : ComponentActivity() {
                 ProfileBrowser(
                     username = username,
                     settings = settings,
+                    session = sessionStore.session,
                     onFolderAccessLost = onFolderAccessLost,
+                    onOpenHighlight = {
+                        url = it
+                        profileToBrowse = null
+                    },
                     onClose = { profileToBrowse = null }
                 )
             }

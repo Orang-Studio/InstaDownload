@@ -16,6 +16,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.pager.HorizontalPager
@@ -25,6 +27,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items as rowItems
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -113,7 +118,9 @@ private val thumbCache = LruCache<String, ImageBitmap>(60)
 fun ProfileBrowser(
     username: String,
     settings: AppSettings,
+    session: IgSession?,
     onFolderAccessLost: () -> Unit,
+    onOpenHighlight: (String) -> Unit,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -129,6 +136,9 @@ fun ProfileBrowser(
     var error by remember { mutableStateOf<String?>(null) }
     var filter by remember { mutableStateOf(PostFilter()) }
     var deselected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var highlights by remember { mutableStateOf<List<Highlight>>(emptyList()) }
+    var highlightsError by remember { mutableStateOf<String?>(null) }
+    var hasStory by remember { mutableStateOf(false) }
     val batch by QuickDownloadService.batch.collectAsState()
     val saving = batch?.running == true
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -170,6 +180,15 @@ fun ProfileBrowser(
         }
     }
 
+    LaunchedEffect(username, session) {
+        session ?: return@LaunchedEffect
+        runCatching { withContext(Dispatchers.IO) { InstagramDownloader.fetchHighlights(username, session, settings) } }
+            .onSuccess { highlights = it }
+            .onFailure { if (it !is CancellationException) highlightsError = it.message ?: genericError }
+        runCatching { withContext(Dispatchers.IO) { InstagramDownloader.hasActiveStory(username, session) } }
+            .onSuccess { hasStory = it }
+    }
+
     val visible = remember(posts, filter) { filter.apply(posts) }
     val selected = visible.filter { it.code !in deselected }
     val fileCount = selected.sumOf { it.mediaCount }
@@ -191,6 +210,12 @@ fun ProfileBrowser(
                             modifier = Modifier
                                 .padding(end = 12.dp)
                                 .size(40.dp)
+                                .then(
+                                    if (hasStory) Modifier
+                                        .border(2.dp, Brush.linearGradient(listOf(IgOrange, IgPink, IgPurple)), CircleShape)
+                                        .padding(3.dp)
+                                    else Modifier
+                                )
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                         ) {
@@ -292,6 +317,50 @@ fun ProfileBrowser(
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
             if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = IgPink)
+
+            val highlightsNote = if (session == null) stringResource(R.string.highlights_login_hint)
+                else highlightsError?.let { stringResource(R.string.highlights_error_format, it) }
+            highlightsNote?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+
+            if (highlights.isNotEmpty()) LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                rowItems(highlights, key = { it.id }) { highlight ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .width(64.dp)
+                            .clickable { onOpenHighlight(highlight.url) }
+                    ) {
+                        val cover = rememberThumbnail(highlight.coverUrl)
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                        ) {
+                            cover?.let {
+                                Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            }
+                        }
+                        Text(
+                            highlight.title,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                }
+            }
 
             FilterChips(filter = filter, onChange = { filter = it })
 
