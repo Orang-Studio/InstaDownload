@@ -70,11 +70,12 @@ object InstagramDownloader {
     private val HIGHLIGHT_REGEX = Pattern.compile(
         "(?:instagram\\.com|instagr\\.am)/stories/highlights/([0-9]+)"
     )
+    private val SHARE_REGEX = Regex("""(?:instagram\.com|instagr\.am)/share/""")
     private val PROFILE_REGEX = Pattern.compile(
         "^https?://(?:www\\.)?(?:instagram\\.com|instagr\\.am)/([A-Za-z0-9_.]+)/?(?:[?#].*)?$"
     )
     private val RESERVED_PROFILE_PATHS = setOf(
-        "p", "reel", "reels", "tv", "stories", "explore", "accounts", "direct",
+        "p", "reel", "reels", "tv", "share", "stories", "explore", "accounts", "direct",
         "about", "developer", "legal", "privacy", "graphql", "web", "download", "emails", "topics"
     )
 
@@ -111,11 +112,12 @@ object InstagramDownloader {
     private val profilePics = mutableMapOf<String, String>()
 
     fun getMediaItems(
-        postUrl: String,
+        sharedUrl: String,
         targetWidth: Int = Int.MAX_VALUE,
         session: IgSession? = null,
         allStories: Boolean = false,
     ): List<MediaResult> {
+        val postUrl = resolveShareUrl(sharedUrl)
         HIGHLIGHT_REGEX.matcher(postUrl).takeIf { it.find() }?.group(1)?.let { id ->
             val s = session ?: throw UnsupportedOperationException(
                 "Highlights are login-only. Tap Log in to Instagram, then try again."
@@ -654,6 +656,16 @@ object InstagramDownloader {
         val response = client.newCall(mediaRequest(url)).execute()
         if (!response.isSuccessful) throw Exception("Preview HTTP ${response.code}")
         return response.body?.bytes() ?: throw Exception("Empty preview body")
+    }
+
+    // /share is just a redirect
+    private fun resolveShareUrl(url: String): String {
+        if (!SHARE_REGEX.containsMatchIn(url)) return url
+        return client.newCall(
+            Request.Builder().url(url)
+                .header("User-Agent", "Googlebot/2.1 (+http://www.google.com/bot.html)")
+                .head().build()
+        ).execute().use { it.request.url.toString() }
     }
 
     private fun extractPostRef(url: String): InstagramPostRef? {
