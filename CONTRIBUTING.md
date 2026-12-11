@@ -34,4 +34,4 @@ InstaDownload is under the [GPLv3](LICENSE). By contributing you agree that your
 
 ## Security
 
-Please don't report vulnerabilities in public issues. See [SECURITY.md](SECURITY.md).
+See [SECURITY.md](SECURITY.md).
