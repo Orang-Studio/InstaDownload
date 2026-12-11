@@ -1180,7 +1180,7 @@ class MainActivity : ComponentActivity() {
 
     private fun isValidInstagramUrl(url: String): Boolean =
         Pattern.compile(
-            "^https?://(www\\.)?(instagram\\.com|instagr\\.am)/(p|reel|tv)/[A-Za-z0-9_-]+"
+            "^https?://(www\\.)?(instagram\\.com|instagr\\.am)/(p|reel|tv|share)/[A-Za-z0-9_-]+"
         ).matcher(url).find() || isStoryUrl(url) || InstagramDownloader.isProfileUrl(url)
 
     private fun isStoryUrl(url: String): Boolean =
