@@ -48,6 +48,17 @@ object DownloadHistory {
         save(context, load(context).filterNot { it.uri == record.uri })
     }
 
+    @Synchronized
+    fun removeAll(context: Context, uris: Set<String>) {
+        if (uris.isEmpty()) return
+        save(context, load(context).filterNot { it.uri in uris })
+    }
+
+    @Synchronized
+    fun clear(context: Context) {
+        save(context, emptyList())
+    }
+
     private fun save(context: Context, records: List<DownloadRecord>) {
         val json = JSONArray().apply { records.forEach { put(it.toJson()) } }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -91,10 +102,20 @@ object DownloadHistory {
     ).takeIf { it.uri.isNotBlank() }
 }
 
+enum class DeleteOutcome {
+    DELETED,
+    PERMISSION_DENIED,
+    FAILED
+}
+
 object DownloadedFiles {
     private val previewCache = object : LruCache<String, Bitmap>(8 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int =
             (value.byteCount / 1024).coerceAtLeast(1)
+    }
+
+    fun clearCache() {
+        previewCache.evictAll()
     }
 
     fun exists(context: Context, record: DownloadRecord): Boolean {
@@ -149,17 +170,25 @@ object DownloadedFiles {
         ).also { if (it !== bitmap) bitmap.recycle() }
     }
 
-    fun delete(context: Context, record: DownloadRecord): Boolean {
+    fun delete(context: Context, record: DownloadRecord): Boolean =
+        deleteWithOutcome(context, record) == DeleteOutcome.DELETED
+
+    fun deleteWithOutcome(context: Context, record: DownloadRecord): DeleteOutcome {
         val uri = Uri.parse(record.uri)
-        return runCatching {
-            if (uri.scheme == "file") {
-                File(uri.path ?: return false).let { !it.exists() || it.delete() }
+        return try {
+            val deleted = if (uri.scheme == "file") {
+                File(uri.path ?: return DeleteOutcome.FAILED).let { !it.exists() || it.delete() }
             } else if (DocumentsContract.isDocumentUri(context, uri)) {
                 DocumentsContract.deleteDocument(context.contentResolver, uri) || !exists(context, record)
             } else {
                 context.contentResolver.delete(uri, null, null) > 0 || !exists(context, record)
             }
-        }.getOrElse { !exists(context, record) }
+            if (deleted) DeleteOutcome.DELETED else DeleteOutcome.FAILED
+        } catch (_: SecurityException) {
+            if (!exists(context, record)) DeleteOutcome.DELETED else DeleteOutcome.PERMISSION_DENIED
+        } catch (_: Exception) {
+            if (!exists(context, record)) DeleteOutcome.DELETED else DeleteOutcome.FAILED
+        }
     }
 
     fun openIntent(context: Context, record: DownloadRecord) = Intent(Intent.ACTION_VIEW).apply {

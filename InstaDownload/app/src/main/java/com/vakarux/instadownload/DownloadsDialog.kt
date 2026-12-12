@@ -42,8 +42,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -57,7 +59,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Tab
@@ -70,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -98,6 +101,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.vakarux.instadownload.ui.AppIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
@@ -117,13 +121,18 @@ private val DownloadRecord.kind: DownloadKind
         else -> DownloadKind.POSTS
     }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadsDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var records by remember { mutableStateOf(DownloadHistory.load(context)) }
     var previewRecord by remember { mutableStateOf<DownloadRecord?>(null) }
     var selectedKind by remember { mutableStateOf(DownloadKind.ALL) }
     var fullscreen by remember { mutableStateOf(false) }
+    var showClearDialog by remember { mutableStateOf(false) }
+    var deleteFilesOnClear by remember { mutableStateOf(false) }
+    var isClearing by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = {
@@ -155,6 +164,20 @@ fun DownloadsDialog(onDismiss: () -> Unit) {
                         modifier = Modifier.weight(1f).padding(start = 20.dp, top = 16.dp, bottom = 12.dp)
                     )
                     if (previewRecord == null) {
+                        if (records.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    deleteFilesOnClear = false
+                                    showClearDialog = true
+                                },
+                                modifier = Modifier.padding(top = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Delete,
+                                    contentDescription = stringResource(R.string.clear_downloads_label)
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = { records = DownloadHistory.load(context) },
                             modifier = Modifier.padding(top = 8.dp)
@@ -180,7 +203,7 @@ fun DownloadsDialog(onDismiss: () -> Unit) {
                             .then(if (fullscreen) Modifier else Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp))
                     ) { MediaPreview(record, fullscreen) { fullscreen = it } }
                 } else {
-                    ScrollableTabRow(
+                    SecondaryScrollableTabRow(
                         selectedTabIndex = selectedKind.ordinal,
                         edgePadding = 12.dp
                     ) {
@@ -251,6 +274,114 @@ fun DownloadsDialog(onDismiss: () -> Unit) {
                 }
             }
         }
+
+        if (showClearDialog) {
+            AlertDialog(
+                onDismissRequest = { if (!isClearing) showClearDialog = false },
+                title = { Text(stringResource(R.string.clear_downloads_title)) },
+                text = {
+                    Column {
+                        Text(stringResource(R.string.clear_downloads_body, records.size))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                                .clickable(enabled = !isClearing) { deleteFilesOnClear = !deleteFilesOnClear }
+                        ) {
+                            Checkbox(
+                                checked = deleteFilesOnClear,
+                                onCheckedChange = { if (!isClearing) deleteFilesOnClear = it }
+                            )
+                            Text(
+                                stringResource(R.string.clear_downloads_delete_files),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(start = 4.dp)
+                            )
+                        }
+                        if (deleteFilesOnClear) {
+                            Text(
+                                stringResource(R.string.clear_downloads_delete_warning),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !isClearing,
+                        onClick = {
+                            val snapshot = records
+                            val alsoDeleteFiles = deleteFilesOnClear
+                            isClearing = true
+                            coroutineScope.launch {
+                                if (!alsoDeleteFiles) {
+                                    DownloadHistory.clear(context)
+                                    DownloadedFiles.clearCache()
+                                    records = emptyList()
+                                    Toast.makeText(context, R.string.downloads_cleared, Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val (deletedUris, permissionDenied, otherFailed) = withContext(Dispatchers.IO) {
+                                        val deleted = mutableSetOf<String>()
+                                        var permDenied = 0
+                                        var failed = 0
+                                        snapshot.forEach { rec ->
+                                            when (DownloadedFiles.deleteWithOutcome(context, rec)) {
+                                                DeleteOutcome.DELETED -> deleted.add(rec.uri)
+                                                DeleteOutcome.PERMISSION_DENIED -> permDenied++
+                                                DeleteOutcome.FAILED -> failed++
+                                            }
+                                        }
+                                        Triple(deleted, permDenied, failed)
+                                    }
+                                    if (permissionDenied == 0 && otherFailed == 0) {
+                                        DownloadHistory.clear(context)
+                                    } else {
+                                        DownloadHistory.removeAll(context, deletedUris)
+                                    }
+                                    DownloadedFiles.clearCache()
+                                    records = DownloadHistory.load(context)
+                                    val message = when {
+                                        permissionDenied == 0 && otherFailed == 0 ->
+                                            context.getString(R.string.downloads_deleted_all_format, deletedUris.size)
+                                        permissionDenied > 0 ->
+                                            context.getString(
+                                                R.string.downloads_deleted_partial_permission_format,
+                                                deletedUris.size,
+                                                permissionDenied + otherFailed
+                                            )
+                                        else ->
+                                            context.getString(
+                                                R.string.downloads_deleted_partial_format,
+                                                deletedUris.size,
+                                                otherFailed
+                                            )
+                                    }
+                                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                }
+                                isClearing = false
+                                showClearDialog = false
+                            }
+                        }
+                    ) {
+                        Text(
+                            stringResource(
+                                if (deleteFilesOnClear) R.string.delete_all_label else R.string.clear_list_label
+                            ),
+                            color = if (deleteFilesOnClear) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !isClearing,
+                        onClick = { showClearDialog = false }
+                    ) { Text(stringResource(R.string.cancel_label)) }
+                }
+            )
+        }
     }
 }
 
@@ -262,6 +393,7 @@ private fun DownloadRow(
     onDeleted: () -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val handleClipboardLabel = stringResource(R.string.handle_clipboard_label)
     val captionClipboardLabel = stringResource(R.string.caption_clipboard_label)
@@ -421,8 +553,15 @@ private fun DownloadRow(
                 ) { Text(stringResource(R.string.share_label), maxLines = 1) }
                 TextButton(
                     onClick = {
-                        if (DownloadedFiles.delete(context, record)) onDeleted()
-                        else Toast.makeText(context, R.string.delete_failed, Toast.LENGTH_SHORT).show()
+                        coroutineScope.launch {
+                            when (withContext(Dispatchers.IO) { DownloadedFiles.deleteWithOutcome(context, record) }) {
+                                DeleteOutcome.DELETED -> onDeleted()
+                                DeleteOutcome.PERMISSION_DENIED ->
+                                    Toast.makeText(context, R.string.delete_failed_permission, Toast.LENGTH_LONG).show()
+                                DeleteOutcome.FAILED ->
+                                    Toast.makeText(context, R.string.delete_failed, Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     },
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 4.dp)
