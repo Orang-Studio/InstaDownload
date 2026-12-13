@@ -96,7 +96,11 @@ private fun saveTo(
             }
             return Uri.fromFile(file)
         } catch (e: SecurityException) {
-            throw Exception(context.getString(R.string.error_storage_permission_lost), e)
+            throw IntendedErrorException(
+                R.string.error_storage_permission_lost,
+                titleRes = R.string.error_storage_permission_title,
+                cause = e
+            )
         }
     }
 }

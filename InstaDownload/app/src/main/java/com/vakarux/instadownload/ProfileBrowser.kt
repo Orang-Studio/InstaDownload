@@ -166,7 +166,7 @@ fun ProfileBrowser(
             page.profilePicUrl?.let { profilePicUrl = it }
             if (page.nextCursor == null) finished = true else cursor = page.nextCursor
         }.onFailure {
-            if (it !is CancellationException) error = it.message ?: genericError
+            if (it !is CancellationException) error = it.resolvedMessage(context, genericError)
         }
     }
 

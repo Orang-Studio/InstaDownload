@@ -94,6 +94,26 @@
     <string name="dismiss_label">Dismiss</string>
     <string name="update_notice">Instagram may have changed. Updating to the latest version usually fixes this.</string>
     <string name="update_button">Update to latest release</string>
+    <string name="get_login_build_button">Get Login build on GitHub</string>
+    <string name="error_connection_title">Connection error</string>
+    <string name="error_connection">Could not reach Instagram. Check your internet connection and try again.</string>
+    <string name="error_invalid_link_title">Invalid Instagram link</string>
+    <string name="error_invalid_link">This link doesn\'t point to a supported Instagram post, reel, or profile.</string>
+    <string name="error_post_not_found_title">Post not found</string>
+    <string name="error_post_not_found">This post could not be found. It may have been deleted or the link may be incorrect.</string>
+    <string name="error_rate_limited_title">Rate limited</string>
+    <string name="error_rate_limited">Instagram is temporarily limiting requests from your network. Wait a few minutes and try again.</string>
+    <string name="error_rate_limited_retry">Instagram is temporarily limiting requests right now. Wait a few minutes, then tap Retry.</string>
+    <string name="error_login_required_title">Login required or post unavailable</string>
+    <string name="error_login_required">Instagram did not share this post publicly. It may be from a private account, age-restricted, or deleted.\n\nThis build only downloads public content and does not include a login option. To download private posts or stories, install the separate Login (Stories) build from GitHub Releases.</string>
+    <string name="error_account_not_found_title">Account not found</string>
+    <string name="error_account_not_found_format">Account @%1$s could not be found. Check the username and try again.</string>
+    <string name="error_profile_pic_not_found_format">Could not find a profile picture for @%1$s. The account may not exist or may be unavailable.</string>
+    <string name="error_profile_not_found_format">Could not find @%1$s. The account may not exist.</string>
+    <string name="error_profile_unavailable_title">Profile unavailable</string>
+    <string name="error_profile_unavailable_format">Could not load posts for @%1$s. The account may be private, not exist, or have no public posts.</string>
+    <string name="error_folder_access_lost_title">Download folder reset</string>
+    <string name="error_storage_permission_title">Storage permission required</string>
 
     <string name="settings_content_description">Settings</string>
     <string name="video_preview_description">Video preview</string>
