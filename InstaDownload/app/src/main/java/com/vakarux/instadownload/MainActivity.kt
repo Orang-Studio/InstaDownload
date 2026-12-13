@@ -591,8 +591,13 @@ class MainActivity : ComponentActivity() {
                                             }
                                             fetched.getOrThrow().also { media = it }
                                         }
-                                        val itemsToSave = items.filterIndexed { i, _ ->
+                                        val selectedItems = items.filterIndexed { i, _ ->
                                             i !in deselectedIndices
+                                        }
+                                        val itemsToSave = if (settings.reverseCarouselOrder && selectedItems.size > 1) {
+                                            selectedItems.asReversed()
+                                        } else {
+                                            selectedItems
                                         }
                                         hapticStart(context, settings.hapticsEnabled)
                                         isSaving = true
@@ -976,6 +981,7 @@ class MainActivity : ComponentActivity() {
         var customWidth by remember { mutableIntStateOf(settings.customWidth) }
         var haptics by remember { mutableStateOf(settings.hapticsEnabled) }
         var openLibrary by remember { mutableStateOf(settings.openLibraryAfterDownload) }
+        var reverseCarouselOrder by remember { mutableStateOf(settings.reverseCarouselOrder) }
         var theme by remember { mutableStateOf(settings.theme) }
 
         AlertDialog(
@@ -1078,6 +1084,22 @@ class MainActivity : ComponentActivity() {
                             onCheckedChange = {
                                 openLibrary = it
                                 settings.openLibraryAfterDownload = it
+                            }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.reverse_carousel_order_label), style = MaterialTheme.typography.bodyLarge)
+                            Text(stringResource(R.string.reverse_carousel_order_description), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(
+                            checked = reverseCarouselOrder,
+                            onCheckedChange = {
+                                reverseCarouselOrder = it
+                                settings.reverseCarouselOrder = it
                             }
                         )
                     }

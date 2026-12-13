@@ -126,7 +126,12 @@ class QuickDownloadService : Service() {
                         update { it.copy(failed = it.failed + counts[i]) }
                         return@forEachIndexed
                     }
-                    items.forEach { item ->
+                    val orderedItems = if (settings.reverseCarouselOrder && items.size > 1) {
+                        items.asReversed()
+                    } else {
+                        items
+                    }
+                    orderedItems.forEach { item ->
                         ensureActive()
                         runCatching {
                             saveToDownloads(item, this@QuickDownloadService, settings, treeUri ?: settings.downloadTreeUri)
@@ -185,7 +190,12 @@ class QuickDownloadService : Service() {
         val settings = AppSettings(this)
         val items = InstagramDownloader.getMediaItems(url, settings.targetWidth())
         if (items.isEmpty()) throw Exception(getString(R.string.error_download_failed))
-        return items.map { saveToDownloads(it, this, settings).fellBackToDefaultFolder }
+        val orderedItems = if (settings.reverseCarouselOrder && items.size > 1) {
+            items.asReversed()
+        } else {
+            items
+        }
+        return orderedItems.map { saveToDownloads(it, this, settings).fellBackToDefaultFolder }
             .any { it }
     }
 
