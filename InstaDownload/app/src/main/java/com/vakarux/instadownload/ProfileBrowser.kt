@@ -176,7 +176,7 @@ fun ProfileBrowser(
             page.profilePicUrl?.let { profilePicUrl = it }
             if (page.nextCursor == null) finished = true else cursor = page.nextCursor
         }.onFailure {
-            if (it !is CancellationException) error = it.message ?: genericError
+            if (it !is CancellationException) error = it.resolvedMessage(context, genericError)
         }
     }
 
@@ -184,7 +184,7 @@ fun ProfileBrowser(
         session ?: return@LaunchedEffect
         runCatching { withContext(Dispatchers.IO) { InstagramDownloader.fetchHighlights(username, session, settings) } }
             .onSuccess { highlights = it }
-            .onFailure { if (it !is CancellationException) highlightsError = it.message ?: genericError }
+            .onFailure { if (it !is CancellationException) highlightsError = it.resolvedMessage(context, genericError) }
         runCatching { withContext(Dispatchers.IO) { InstagramDownloader.hasActiveStory(username, session) } }
             .onSuccess { hasStory = it }
     }

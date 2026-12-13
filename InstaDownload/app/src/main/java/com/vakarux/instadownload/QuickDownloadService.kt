@@ -76,7 +76,10 @@ class QuickDownloadService : Service() {
                     onFailure = { error ->
                         buildNotification(
                             title = getString(R.string.quick_download_failed_title),
-                            text = error.message ?: getString(R.string.error_download_failed),
+                            text = error.resolvedMessage(
+                                this@QuickDownloadService,
+                                getString(R.string.error_download_failed)
+                            ),
                             ongoing = false,
                             opensLibrary = false
                         )

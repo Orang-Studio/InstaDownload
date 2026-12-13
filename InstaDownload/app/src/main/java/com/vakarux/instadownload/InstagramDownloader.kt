@@ -1,5 +1,7 @@
 package com.vakarux.instadownload
 
+import android.content.Context
+import androidx.annotation.StringRes
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.FormBody
@@ -9,6 +11,7 @@ import okhttp3.Request
 import okio.ByteString.Companion.encodeUtf8
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 import kotlin.math.abs
@@ -57,6 +60,26 @@ data class Highlight(val id: String, val title: String, val coverUrl: String?) {
     val url get() = "https://www.instagram.com/stories/highlights/$id/"
 }
 
+class IntendedErrorException(
+    @StringRes val messageRes: Int,
+    @StringRes val titleRes: Int? = null,
+    val formatArgs: List<Any> = emptyList(),
+    val suggestLogin: Boolean = false,
+    cause: Throwable? = null,
+) : Exception(null, cause) {
+    fun resolveMessage(context: Context): String =
+        if (formatArgs.isEmpty()) context.getString(messageRes)
+        else context.getString(messageRes, *formatArgs.toTypedArray())
+
+    fun resolveTitle(context: Context): String? =
+        titleRes?.let(context::getString)
+}
+
+fun Throwable?.resolvedMessage(context: Context, fallback: String): String =
+    (this as? IntendedErrorException)?.resolveMessage(context) ?: this?.message ?: fallback
+
+private class NoPublicMediaException(message: String) : Exception(message)
+private class HttpStatusException(val code: Int, message: String) : Exception(message)
 private class StaleQueryException(message: String) : Exception(message)
 
 object InstagramDownloader {
@@ -117,16 +140,24 @@ object InstagramDownloader {
         session: IgSession? = null,
         allStories: Boolean = false,
     ): List<MediaResult> {
-        val postUrl = resolveShareUrl(sharedUrl)
+        val postUrl = try {
+            resolveShareUrl(sharedUrl)
+        } catch (e: IOException) {
+            throw networkError(e)
+        }
         HIGHLIGHT_REGEX.matcher(postUrl).takeIf { it.find() }?.group(1)?.let { id ->
-            val s = session ?: throw UnsupportedOperationException(
-                "Highlights are login-only. Tap Log in to Instagram, then try again."
+            val s = session ?: throw IntendedErrorException(
+                R.string.error_highlights_login_required,
+                titleRes = R.string.error_login_required_short_title,
+                suggestLogin = true
             )
             return highlightReel(id, s, targetWidth)
         }
         extractStoryMediaId(postUrl)?.let { mediaId ->
-            val s = session ?: throw UnsupportedOperationException(
-                "Stories are login-only. Tap Log in to Instagram, then try again."
+            val s = session ?: throw IntendedErrorException(
+                R.string.error_stories_login_required,
+                titleRes = R.string.error_login_required_short_title,
+                suggestLogin = true
             )
             if (allStories) runCatching { storyReel(postUrl, mediaId, s, targetWidth) }.getOrNull()?.let { return it }
             return tryMediaInfoApi(mediaId, s, targetWidth)
@@ -136,11 +167,31 @@ object InstagramDownloader {
             extractProfileUsername(postUrl)?.let { username ->
                 return listOf(fetchProfilePicture(username))
             }
-            throw IllegalArgumentException("Invalid Instagram URL: $postUrl")
+            throw IntendedErrorException(
+                R.string.error_invalid_link,
+                titleRes = R.string.error_invalid_link_title
+            )
         }
 
+        var postPageStatus: Int? = null
+        var postPageNoPublicMedia = false
         val postPageError = try {
             return tryPostPage(post, targetWidth)
+        } catch (e: IOException) {
+            throw networkError(e)
+        } catch (e: HttpStatusException) {
+            postPageStatus = e.code
+            if (e.code == 429) {
+                throw IntendedErrorException(
+                    R.string.error_rate_limited,
+                    titleRes = R.string.error_rate_limited_title,
+                    cause = e
+                )
+            }
+            e.message ?: "Post HTTP ${e.code}"
+        } catch (e: NoPublicMediaException) {
+            postPageNoPublicMedia = true
+            e.message ?: "No public media found"
         } catch (postFailure: Exception) {
             postFailure.message ?: postFailure.javaClass.simpleName
         }
@@ -148,21 +199,45 @@ object InstagramDownloader {
         if (session != null) {
             try {
                 return tryMediaInfoApi(shortcodeToMediaId(post.shortcode), session, targetWidth)
+            } catch (e: IntendedErrorException) {
+                throw e
+            } catch (e: IOException) {
+                throw networkError(e)
             } catch (e: Exception) {
                 throw Exception(
                     "Could not fetch this post.\n\n" +
                         "Post page: $postPageError\n" +
-                        "Logged-in API: ${e.message}"
+                        "Logged-in API: ${e.message}",
+                    e
                 )
             }
         }
 
+        if (postPageStatus == 404) {
+            throw IntendedErrorException(
+                R.string.error_post_not_found,
+                titleRes = R.string.error_post_not_found_title
+            )
+        }
+        if (postPageNoPublicMedia) {
+            throw IntendedErrorException(
+                R.string.error_login_required,
+                titleRes = R.string.error_login_required_title,
+                suggestLogin = true
+            )
+        }
+
         throw Exception(
-            "Could not fetch this post. It may be private, age-restricted, or deleted. " +
-                "Log in from the app to download content only visible to your account.\n\n" +
+            "Could not fetch this post.\n\n" +
                 "Post page: $postPageError"
         )
     }
+
+    private fun networkError(cause: IOException) = IntendedErrorException(
+        R.string.error_connection,
+        titleRes = R.string.error_connection_title,
+        cause = cause
+    )
 
     private fun sessionCookie(session: IgSession) = listOfNotNull(
         "sessionid=${session.sessionId}",
@@ -189,9 +264,16 @@ object InstagramDownloader {
     }
 
     private fun highlightReel(id: String, session: IgSession, targetWidth: Int): List<MediaResult> {
-        val reel = (storyPageData("stories/highlights/$id/", "xdt_api__v1__feed__reels_media__connection", session) as? JSONObject)
-            ?.optJSONArray("edges")?.optJSONObject(0)?.optJSONObject("node")
-            ?: throw Exception("Could not load this highlight. It may be deleted, or your session expired (log in again).")
+        val reel = try {
+            (storyPageData("stories/highlights/$id/", "xdt_api__v1__feed__reels_media__connection", session) as? JSONObject)
+                ?.optJSONArray("edges")?.optJSONObject(0)?.optJSONObject("node")
+        } catch (e: IOException) {
+            throw networkError(e)
+        } ?: throw IntendedErrorException(
+            R.string.error_highlight_unavailable,
+            titleRes = R.string.error_highlight_unavailable_title,
+            suggestLogin = true
+        )
         val items = reel.optJSONArray("items") ?: JSONArray()
         return (0 until items.length()).mapNotNull { items.optJSONObject(it) }.mapNotNull { item ->
             reel.optJSONObject("user")?.optString("username")?.takeIf { it.isNotBlank() }?.let { name ->
@@ -298,23 +380,56 @@ object InstagramDownloader {
         extractStoryMediaId(url)?.let { item.meta?.url?.endsWith("/$it/") } ?: true
 
     private fun tryMediaInfoApi(mediaId: String, session: IgSession, targetWidth: Int): List<MediaResult> {
-        val resp = sessionClient.newCall(
-            Request.Builder()
-                .url("https://www.instagram.com/api/v1/media/$mediaId/info/")
-                .header("User-Agent", DESKTOP_UA)
-                .header("X-IG-App-ID", IG_APP_ID)
-                .header("Cookie", sessionCookie(session))
-                .get().build()
-        ).execute()
+        val resp = try {
+            sessionClient.newCall(
+                Request.Builder()
+                    .url("https://www.instagram.com/api/v1/media/$mediaId/info/")
+                    .header("User-Agent", DESKTOP_UA)
+                    .header("X-IG-App-ID", IG_APP_ID)
+                    .header("Cookie", sessionCookie(session))
+                    .get().build()
+            ).execute()
+        } catch (e: IOException) {
+            throw networkError(e)
+        }
 
-        val body = resp.body?.string().orEmpty()
-        if (body.trimStart().startsWith('<'))
-            throw Exception("Media info HTTP ${resp.code}: session rejected — log in again")
+        val body = resp.use { it.body?.string().orEmpty() }
+        if (resp.code == 429) {
+            throw IntendedErrorException(
+                R.string.error_rate_limited_account,
+                titleRes = R.string.error_rate_limited_title
+            )
+        }
+        if (resp.code == 401 || resp.code == 403 || body.trimStart().startsWith('<')) {
+            val apiMsg = runCatching { JSONObject(body).optString("message") }.getOrNull().orEmpty()
+            if (apiMsg.contains("wait a few minutes", ignoreCase = true)) {
+                throw IntendedErrorException(
+                    R.string.error_rate_limited_account,
+                    titleRes = R.string.error_rate_limited_title
+                )
+            }
+            throw IntendedErrorException(
+                R.string.error_session_expired,
+                titleRes = R.string.error_session_expired_title,
+                suggestLogin = true
+            )
+        }
 
         val json = runCatching { JSONObject(body) }.getOrNull()
             ?: throw Exception("Media info HTTP ${resp.code}: bad JSON — ${body.take(150)}")
-        val item = json.optJSONArray("items")?.optJSONObject(0)
-            ?: throw Exception("Media info HTTP ${resp.code}: ${json.optString("message").ifBlank { "no media returned" }}")
+        val item = json.optJSONArray("items")?.optJSONObject(0) ?: run {
+            val msg = json.optString("message").ifBlank { "no media returned" }
+            if (resp.code == 404 || msg.contains("not found", ignoreCase = true) ||
+                msg.contains("not authorized", ignoreCase = true) ||
+                msg.contains("private", ignoreCase = true)
+            ) {
+                throw IntendedErrorException(
+                    R.string.error_content_unavailable,
+                    titleRes = R.string.error_content_unavailable_title
+                )
+            }
+            throw Exception("Media info HTTP ${resp.code}: $msg")
+        }
 
         val code = item.optString("code").ifBlank { mediaId }
         return extractProductMedia(item, targetWidth, postBaseName(item, code), postMeta(item, InstagramPostRef("p", code)))
@@ -364,20 +479,42 @@ object InstagramDownloader {
     }
 
     private fun fetchProfilePicture(username: String): MediaResult {
-        val response = client.newCall(
-            Request.Builder()
-                .url("https://www.instagram.com/$username/")
-                .header("User-Agent", "Googlebot/2.1 (+http://www.google.com/bot.html)")
-                .get().build()
-        ).execute()
+        val response = try {
+            client.newCall(
+                Request.Builder()
+                    .url("https://www.instagram.com/$username/")
+                    .header("User-Agent", "Googlebot/2.1 (+http://www.google.com/bot.html)")
+                    .get().build()
+            ).execute()
+        } catch (e: IOException) {
+            throw networkError(e)
+        }
 
-        val html = response.body?.string()
-            ?: throw Exception("Profile HTTP ${response.code}: empty body")
-        if (!response.isSuccessful) throw Exception("Profile HTTP ${response.code}")
+        val html = response.use {
+            val body = it.body?.string()
+                ?: throw Exception("Profile HTTP ${it.code}: empty body")
+            when {
+                it.code == 404 -> throw IntendedErrorException(
+                    R.string.error_account_not_found_format,
+                    titleRes = R.string.error_account_not_found_title,
+                    formatArgs = listOf(username)
+                )
+                it.code == 429 -> throw IntendedErrorException(
+                    R.string.error_rate_limited,
+                    titleRes = R.string.error_rate_limited_title
+                )
+                !it.isSuccessful -> throw Exception("Profile HTTP ${it.code}")
+            }
+            body
+        }
 
         val picUrl = Regex("""<meta property="og:image" content="([^"]+)"""")
             .find(html)?.groupValues?.get(1)?.replace("&amp;", "&")
-            ?: throw Exception("Could not find a profile picture for @$username — the account may not exist")
+            ?: throw IntendedErrorException(
+                R.string.error_profile_pic_not_found_format,
+                titleRes = R.string.error_account_not_found_title,
+                formatArgs = listOf(username)
+            )
 
         return MediaResult(
             picUrl, isVideo = false, baseName = "${username}_profile",
@@ -406,36 +543,61 @@ object InstagramDownloader {
         return try {
             queryProfile(username, cursor, fresh)
         } catch (e: StaleQueryException) {
-            throw Exception(
-                "Could not load posts for @$username. The account may be private or not exist.\n\n${e.message}"
+            throw IntendedErrorException(
+                R.string.error_profile_unavailable_format,
+                titleRes = R.string.error_profile_unavailable_title,
+                formatArgs = listOf(username),
+                cause = e
             )
         }
     }
 
     private fun profileHtml(username: String): String {
-        val response = client.newCall(
-            Request.Builder()
-                .url("https://www.instagram.com/$username/")
-                .header("User-Agent", DESKTOP_UA)
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .header("Accept-Language", "en-US,en;q=0.9")
-                .header("Sec-Fetch-Dest", "document")
-                .header("Sec-Fetch-Mode", "navigate")
-                .header("Sec-Fetch-Site", "none")
-                .header("Sec-Fetch-User", "?1")
-                .header("Upgrade-Insecure-Requests", "1")
-                .get().build()
-        ).execute()
-        val html = response.body?.string()
-            ?: throw Exception("Profile HTTP ${response.code}: empty body")
-        if (!response.isSuccessful) throw Exception("Profile HTTP ${response.code}")
+        val response = try {
+            client.newCall(
+                Request.Builder()
+                    .url("https://www.instagram.com/$username/")
+                    .header("User-Agent", DESKTOP_UA)
+                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .header("Sec-Fetch-Dest", "document")
+                    .header("Sec-Fetch-Mode", "navigate")
+                    .header("Sec-Fetch-Site", "none")
+                    .header("Sec-Fetch-User", "?1")
+                    .header("Upgrade-Insecure-Requests", "1")
+                    .get().build()
+            ).execute()
+        } catch (e: IOException) {
+            throw networkError(e)
+        }
+        val html = response.use {
+            val body = it.body?.string()
+                ?: throw Exception("Profile HTTP ${it.code}: empty body")
+            when {
+                it.code == 404 -> throw IntendedErrorException(
+                    R.string.error_account_not_found_format,
+                    titleRes = R.string.error_account_not_found_title,
+                    formatArgs = listOf(username)
+                )
+                it.code == 429 -> throw IntendedErrorException(
+                    R.string.error_rate_limited_retry,
+                    titleRes = R.string.error_rate_limited_title
+                )
+                !it.isSuccessful -> throw Exception("Profile HTTP ${it.code}")
+            }
+            body
+        }
         lsd = Regex(""""LSD",\[\],\{"token":"([^"]+)"""").find(html)?.groupValues?.get(1)
             ?: throw Exception("Profile page: no LSD token")
         Regex(""""profile_pic_url":"([^"]+)"""").find(html)?.groupValues?.get(1)?.let {
             profilePics[username] = JSONObject("{\"u\":\"$it\"}").getString("u")
         }
         profileIds[username] = Regex(""""all_media_count":[^,]*,"id":"(\d+)"""").find(html)?.groupValues?.get(1)
-            ?: throw Exception("Could not find @$username. The account may not exist.")
+            ?: throw IntendedErrorException(
+                R.string.error_profile_not_found_format,
+                titleRes = R.string.error_account_not_found_title,
+                formatArgs = listOf(username)
+            )
         return html
     }
 
@@ -468,38 +630,42 @@ object InstagramDownloader {
             .put("id", profileIds.getValue(username))
         query.substringAfter('\n').split(',').filter { it.isNotBlank() }.forEach { variables.put(it, false) }
         val csrf = cookieStore["www.instagram.com"]?.firstOrNull { it.name == "csrftoken" }?.value.orEmpty()
-        val response = client.newCall(
-            Request.Builder()
-                .url("https://www.instagram.com/api/graphql")
-                .header("User-Agent", DESKTOP_UA)
-                .header("X-IG-App-ID", IG_APP_ID)
-                .header("X-CSRFToken", csrf)
-                .header("X-FB-LSD", lsd.orEmpty())
-                .header("X-FB-Friendly-Name", PROFILE_QUERY)
-                .header("X-ASBD-ID", "359341")
-                .header("Origin", "https://www.instagram.com")
-                .header("Referer", "https://www.instagram.com/$username")
-                .header("Sec-Fetch-Dest", "empty")
-                .header("Sec-Fetch-Mode", "cors")
-                .header("Sec-Fetch-Site", "same-origin")
-                .post(
-                    FormBody.Builder()
-                        .add("av", "0")
-                        .add("__user", "0")
-                        .add("__a", "1")
-                        .add("lsd", lsd.orEmpty())
-                        .add("fb_api_caller_class", "RelayModern")
-                        .add("fb_api_req_friendly_name", PROFILE_QUERY)
-                        .add("server_timestamps", "true")
-                        .add("variables", variables.toString())
-                        .add("doc_id", docId)
-                        .build()
-                ).build()
-        ).execute()
+        val response = try {
+            client.newCall(
+                Request.Builder()
+                    .url("https://www.instagram.com/api/graphql")
+                    .header("User-Agent", DESKTOP_UA)
+                    .header("X-IG-App-ID", IG_APP_ID)
+                    .header("X-CSRFToken", csrf)
+                    .header("X-FB-LSD", lsd.orEmpty())
+                    .header("X-FB-Friendly-Name", PROFILE_QUERY)
+                    .header("X-ASBD-ID", "359341")
+                    .header("Origin", "https://www.instagram.com")
+                    .header("Referer", "https://www.instagram.com/$username")
+                    .header("Sec-Fetch-Dest", "empty")
+                    .header("Sec-Fetch-Mode", "cors")
+                    .header("Sec-Fetch-Site", "same-origin")
+                    .post(
+                        FormBody.Builder()
+                            .add("av", "0")
+                            .add("__user", "0")
+                            .add("__a", "1")
+                            .add("lsd", lsd.orEmpty())
+                            .add("fb_api_caller_class", "RelayModern")
+                            .add("fb_api_req_friendly_name", PROFILE_QUERY)
+                            .add("server_timestamps", "true")
+                            .add("variables", variables.toString())
+                            .add("doc_id", docId)
+                            .build()
+                    ).build()
+            ).execute()
+        } catch (e: IOException) {
+            throw networkError(e)
+        }
         val text = response.use { it.body?.string().orEmpty() }
-        if (response.code == 429) throw Exception(
-            "Instagram is limiting requests right now. Wait a few minutes, then tap Retry.\n\n" +
-                "Profile query HTTP ${response.code}: ${text.take(200)}"
+        if (response.code == 429) throw IntendedErrorException(
+            R.string.error_rate_limited_retry,
+            titleRes = R.string.error_rate_limited_title
         )
         val connection = runCatching { JSONObject(text) }.getOrNull()
             ?.optJSONObject("data")?.optJSONObject("node")?.optJSONObject("polaris_ordered_timeline_connection")
@@ -544,7 +710,7 @@ object InstagramDownloader {
         ).execute()
 
         response.use {
-            if (!response.isSuccessful) throw Exception("Post HTTP ${response.code}")
+            if (!response.isSuccessful) throw HttpStatusException(response.code, "Post HTTP ${response.code}")
             val source = response.body?.source() ?: throw Exception("Post HTTP ${response.code}: empty body")
             val expectedMediaId = shortcodeToMediaId(post.shortcode)
             while (true) {
@@ -558,7 +724,7 @@ object InstagramDownloader {
                     .takeIf { it.isNotEmpty() }?.let { return it }
             }
         }
-        throw Exception("Post HTTP ${response.code}: no public media found")
+        throw NoPublicMediaException("Post HTTP ${response.code}: no public media found")
     }
 
     private val SCRIPT_END = "</script>".encodeUtf8()

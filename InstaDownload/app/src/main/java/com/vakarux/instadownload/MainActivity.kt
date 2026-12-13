@@ -82,6 +82,13 @@ private val IgOrangeDark = Color(0xFF3D1A0A)
 
 class MainActivity : ComponentActivity() {
 
+    private data class ErrorNotice(
+        val message: String,
+        val title: String? = null,
+        val isIntended: Boolean = false,
+        val suggestLogin: Boolean = false,
+    )
+
     private val appSettings by lazy { AppSettings(this) }
     private val selectedFolderName = mutableStateOf(AppSettings.DEFAULT_FOLDER_NAME)
     private val showLibrary = mutableStateOf(false)
@@ -255,7 +262,7 @@ class MainActivity : ComponentActivity() {
         var isLoading by remember { mutableStateOf(false) }
         var isSaving by remember { mutableStateOf(false) }
         var urlError by remember { mutableStateOf<String?>(null) }
-        var fullError by remember { mutableStateOf<String?>(null) }
+        var errorNotice by remember { mutableStateOf<ErrorNotice?>(null) }
         var media by remember { mutableStateOf<List<MediaResult>?>(null) }
         var deselectedIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
         var viewerIndex by remember { mutableStateOf<Int?>(null) }
@@ -269,7 +276,7 @@ class MainActivity : ComponentActivity() {
                 url = initialUrl
                 media = null
                 urlError = null
-                fullError = null
+                errorNotice = null
                 downloadComplete = false
             }
         }
@@ -282,7 +289,28 @@ class MainActivity : ComponentActivity() {
         val emptyUrlError = stringResource(R.string.error_empty_url)
         val invalidUrlError = stringResource(R.string.error_invalid_url)
         val folderAccessLostError = stringResource(R.string.error_folder_access_lost)
+        val folderAccessLostTitle = stringResource(R.string.error_folder_access_lost_title)
+        val connectionError = stringResource(R.string.error_connection)
+        val connectionErrorTitle = stringResource(R.string.error_connection_title)
         val downloadFailedError = stringResource(R.string.error_download_failed)
+
+        fun Throwable?.toErrorNotice(fallback: String): ErrorNotice = when (this) {
+            is IntendedErrorException -> ErrorNotice(
+                message = resolveMessage(context),
+                title = resolveTitle(context),
+                isIntended = true,
+                suggestLogin = suggestLogin
+            )
+            is java.io.IOException -> ErrorNotice(
+                message = connectionError,
+                title = connectionErrorTitle,
+                isIntended = true
+            )
+            else -> ErrorNotice(
+                message = this?.message ?: fallback,
+                isIntended = false
+            )
+        }
 
         val needsLogin = isStoryUrl(url.trim()) && !isLoggedIn
 
@@ -304,7 +332,7 @@ class MainActivity : ComponentActivity() {
             delay(350)
             isLoading = true
             urlError = null
-            fullError = null
+            errorNotice = null
             media = null
             deselectedIndices = emptySet()
             downloadComplete = false
@@ -315,7 +343,7 @@ class MainActivity : ComponentActivity() {
             }
             isLoading = false
             if (items.isFailure) {
-                fullError = items.exceptionOrNull()?.message ?: genericError
+                errorNotice = items.exceptionOrNull().toErrorNotice(genericError)
                 return@LaunchedEffect
             }
             hapticStart(context, settings.hapticsEnabled)
@@ -474,7 +502,7 @@ class MainActivity : ComponentActivity() {
                                 url = it
                                 if (urlError != null) urlError = null
                                 media = null
-                                fullError = null
+                                errorNotice = null
                             },
                             label = { Text(stringResource(R.string.url_field_label)) },
                             placeholder = { Text(stringResource(R.string.url_field_placeholder)) },
@@ -499,7 +527,7 @@ class MainActivity : ComponentActivity() {
                                             url = pasted
                                             urlError = null
                                             media = null
-                                            fullError = null
+                                            errorNotice = null
                                         }
                                     },
                                     modifier = Modifier.semantics {
@@ -601,7 +629,7 @@ class MainActivity : ComponentActivity() {
                                     InstagramDownloader.isProfileUrl(trimmed) ->
                                         profileToBrowse = InstagramDownloader.extractProfileUsername(trimmed)
                                     else -> coroutineScope.launch {
-                                        fullError = null
+                                        errorNotice = null
                                         val items = media ?: run {
                                             isLoading = true
                                             val fetched = runCatching {
@@ -611,8 +639,7 @@ class MainActivity : ComponentActivity() {
                                             }
                                             isLoading = false
                                             if (fetched.isFailure) {
-                                                fullError = fetched.exceptionOrNull()?.message
-                                                    ?: genericError
+                                                errorNotice = fetched.exceptionOrNull().toErrorNotice(genericError)
                                                 return@launch
                                             }
                                             fetched.getOrThrow().also { media = it }
@@ -640,7 +667,11 @@ class MainActivity : ComponentActivity() {
                                             hapticComplete(context, settings.hapticsEnabled)
                                             downloadComplete = true
                                             if (fellBackToDefaultFolder) {
-                                                fullError = folderAccessLostError
+                                                errorNotice = ErrorNotice(
+                                                    message = folderAccessLostError,
+                                                    title = folderAccessLostTitle,
+                                                    isIntended = true
+                                                )
                                             }
                                             delay(2500)
                                             downloadComplete = false
@@ -648,8 +679,7 @@ class MainActivity : ComponentActivity() {
                                             deselectedIndices = emptySet()
                                             onDownloadsSaved()
                                         } else {
-                                            fullError = dlResult.exceptionOrNull()?.message
-                                                ?: downloadFailedError
+                                            errorNotice = dlResult.exceptionOrNull().toErrorNotice(downloadFailedError)
                                         }
                                     }
                                 }
@@ -789,15 +819,18 @@ class MainActivity : ComponentActivity() {
 
                 // ── Error card (copyable) ─────────────────────────
                 AnimatedVisibility(
-                    visible = fullError != null,
+                    visible = errorNotice != null,
                     enter = fadeIn(tween(200)),
                     exit = fadeOut(tween(200))
                 ) {
+                    val err = errorNotice ?: return@AnimatedVisibility
+                    val containerColor = if (err.isIntended) colorScheme.secondaryContainer else colorScheme.errorContainer
+                    val contentColor = if (err.isIntended) colorScheme.onSecondaryContainer else colorScheme.onErrorContainer
                     ElevatedCard(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.elevatedCardColors(
-                            containerColor = colorScheme.errorContainer
+                            containerColor = containerColor
                         )
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
@@ -806,33 +839,36 @@ class MainActivity : ComponentActivity() {
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val errorLabel = stringResource(R.string.error_title)
+                                val errorLabel = err.title ?: stringResource(R.string.error_title)
                                 Text(
                                     errorLabel,
                                     style = MaterialTheme.typography.labelLarge.copy(
-                                        color = colorScheme.onErrorContainer,
+                                        color = contentColor,
                                         fontWeight = FontWeight.Bold
-                                    )
+                                    ),
+                                    modifier = Modifier.weight(1f)
                                 )
                                 Row {
-                                    val copyErrorDescription = stringResource(R.string.copy_error_description)
-                                    IconButton(onClick = {
-                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        val clip = android.content.ClipData.newPlainText(errorLabel, fullError)
-                                        clipboard.setPrimaryClip(clip)
-                                    }) {
-                                        Icon(
-                                            imageVector = AppIcons.ContentCopy,
-                                            contentDescription = copyErrorDescription,
-                                            tint = colorScheme.onErrorContainer,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                    if (!err.isIntended) {
+                                        val copyErrorDescription = stringResource(R.string.copy_error_description)
+                                        IconButton(onClick = {
+                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            val clip = android.content.ClipData.newPlainText(errorLabel, err.message)
+                                            clipboard.setPrimaryClip(clip)
+                                        }) {
+                                            Icon(
+                                                imageVector = AppIcons.ContentCopy,
+                                                contentDescription = copyErrorDescription,
+                                                tint = contentColor,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
-                                    TextButton(onClick = { fullError = null }) {
+                                    TextButton(onClick = { errorNotice = null }) {
                                         Text(
                                             stringResource(R.string.dismiss_label),
                                             style = MaterialTheme.typography.labelMedium.copy(
-                                                color = colorScheme.onErrorContainer
+                                                color = contentColor
                                             )
                                         )
                                     }
@@ -840,49 +876,71 @@ class MainActivity : ComponentActivity() {
                             }
                             SelectionContainer {
                                 Text(
-                                    text = fullError ?: "",
+                                    text = err.message,
                                     style = MaterialTheme.typography.bodySmall.copy(
-                                        color = colorScheme.onErrorContainer
+                                        color = contentColor
                                     ),
                                     modifier = Modifier.padding(top = 4.dp)
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(12.dp))
+                            if (err.suggestLogin) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Button(
+                                    onClick = onLoginClick,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Login,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        stringResource(R.string.login_to_instagram_button),
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                }
+                            } else if (!err.isIntended) {
+                                Spacer(modifier = Modifier.height(12.dp))
 
-                            Text(
-                                stringResource(R.string.update_notice),
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    color = colorScheme.onErrorContainer,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            )
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            Button(
-                                onClick = {
-                                    uriHandler.openUri("https://github.com/Orang-Studio/InstaDownload/releases/latest")
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colorScheme.error,
-                                    contentColor = colorScheme.onError
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Download,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    stringResource(R.string.update_button),
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = FontWeight.Bold
+                                    stringResource(R.string.update_notice),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        color = contentColor,
+                                        fontWeight = FontWeight.Medium
                                     )
                                 )
+
+                                Spacer(modifier = Modifier.height(12.dp))
+
+                                Button(
+                                    onClick = {
+                                        uriHandler.openUri("https://github.com/Orang-Studio/InstaDownload/releases/latest")
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colorScheme.error,
+                                        contentColor = colorScheme.onError
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        stringResource(R.string.update_button),
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
