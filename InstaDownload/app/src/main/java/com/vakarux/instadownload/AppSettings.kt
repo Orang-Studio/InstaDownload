@@ -38,6 +38,10 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("open_library_after_download", true)
         set(value) = prefs.edit().putBoolean("open_library_after_download", value).apply()
 
+    var reverseCarouselOrder: Boolean
+        get() = prefs.getBoolean("reverse_carousel_order", false)
+        set(value) = prefs.edit().putBoolean("reverse_carousel_order", value).apply()
+
     var theme: AppTheme
         get() = enumValue(prefs.getString("theme", null), AppTheme.SYSTEM)
         set(value) = prefs.edit().putString("theme", value.name).apply()

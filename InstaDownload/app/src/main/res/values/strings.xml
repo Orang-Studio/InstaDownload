@@ -155,6 +155,8 @@
     <string name="haptic_feedback_description">Vibrate for download events</string>
     <string name="open_library_label">Open downloads after saving</string>
     <string name="open_library_description">Show the downloads screen when a download finishes</string>
+    <string name="reverse_carousel_order_label">Reverse multi-image order</string>
+    <string name="reverse_carousel_order_description">Reverse downloading from last to first for gallery sorting</string>
     <string name="open_link_failed">No app could open this link</string>
     <string name="done_button">Done</string>
 
