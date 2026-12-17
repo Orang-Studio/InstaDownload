@@ -46,7 +46,7 @@ A privacy-friendly Android app for downloading public Instagram reels, photos, v
 - Works on Android 17!
 
 > [!IMPORTANT]
-> The **Stories version, NOT MAIN VERSION** requires you to log in to Instagram (OPTIONAL FOR REELS). Only download it from the official [InstaDownload releases page](https://github.com/Orang-Studio/InstaDownload/releases).
+> The **Stories version, NOT MAIN VERSION** requires you to log in to Instagram (OPTIONAL FOR REELS). Only download it from the official [InstaDownload releases page](https://github.com/Orang-Studio/InstaDownload/releases). This version will not be published on gplay.
 
 ## Screenshots
 
@@ -89,6 +89,7 @@ InstaDownload supports public links containing:
 - `instagram.com/p/`
 - `instagram.com/reel/`
 - `instagram.com/tv/`
+- `instagram.com/share/`
 `tv is deprecated link type`
 
 The Stories version additionally supports Instagram Stories and private posts your account has permission to view.
@@ -161,7 +162,7 @@ For bugs or feature requests, use [GitHub Issues](https://github.com/Orang-Studi
 
 ## Info
 - Platform: Android; IOS
-- Official Source Stores: Github; Fdroid; Gplay
+- Official Source Stores: Github; Fdroid; Gplay; Also some other ones like Aurora
 - InstaDownload is available under the [GPLv3 License](LICENSE)
-- Works in 2026
+- Works in 2026/2027
 - Made by human and AI for API reverse engineering 🧡
