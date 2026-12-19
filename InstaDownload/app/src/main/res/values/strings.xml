@@ -133,6 +133,9 @@
     <string name="error_profile_not_found_format">Could not find @%1$s. The account may not exist.</string>
     <string name="error_profile_unavailable_title">Profile unavailable</string>
     <string name="error_profile_unavailable_format">Could not load posts for @%1$s. The account may be private, not exist, or have no public posts.</string>
+    <string name="error_video_unavailable_title">Video unavailable</string>
+    <string name="error_facebook_http_format">Could not fetch this Facebook video (HTTP %1$d).</string>
+    <string name="error_facebook_unavailable">Facebook did not share this video publicly. It may be private, age-restricted, or deleted.</string>
     <string name="error_folder_access_lost_title">Download folder reset</string>
     <string name="error_storage_permission_title">Storage permission required</string>
 

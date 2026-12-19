@@ -94,6 +94,10 @@ object InstagramDownloader {
         "(?:instagram\\.com|instagr\\.am)/stories/highlights/([0-9]+)"
     )
     private val SHARE_REGEX = Regex("""(?:instagram\.com|instagr\.am)/share/""")
+    private val FACEBOOK_REGEX = Regex(
+        """^https?://(?:(?:www|m|web)\.)?(?:facebook\.com/(?:share/[rv]/|reels?/|watch/?\?v=|[^/]+/videos/)|fb\.watch/)""",
+        RegexOption.IGNORE_CASE
+    )
     private val PROFILE_REGEX = Pattern.compile(
         "^https?://(?:www\\.)?(?:instagram\\.com|instagr\\.am)/([A-Za-z0-9_.]+)/?(?:[?#].*)?$"
     )
@@ -140,6 +144,7 @@ object InstagramDownloader {
         session: IgSession? = null,
         allStories: Boolean = false,
     ): List<MediaResult> {
+        if (isFacebookUrl(sharedUrl)) return tryFacebookVideo(sharedUrl.trim(), targetWidth)
         val postUrl = try {
             resolveShareUrl(sharedUrl)
         } catch (e: IOException) {
@@ -528,6 +533,65 @@ object InstagramDownloader {
     }
 
     fun isProfileUrl(url: String): Boolean = extractProfileUsername(url) != null
+
+    fun isFacebookUrl(url: String): Boolean = FACEBOOK_REGEX.containsMatchIn(url.trim())
+
+    private fun tryFacebookVideo(url: String, targetWidth: Int): List<MediaResult> {
+        val requestUrl = url.replaceFirst(Regex("://(?:m|web)\\.facebook\\.com/", RegexOption.IGNORE_CASE), "://www.facebook.com/")
+        val response = try {
+            client.newCall(
+                Request.Builder()
+                    .url(requestUrl)
+                    .header("User-Agent", DESKTOP_UA)
+                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .header("Sec-Fetch-Dest", "document")
+                    .header("Sec-Fetch-Mode", "navigate")
+                    .header("Sec-Fetch-Site", "none")
+                    .header("Sec-Fetch-User", "?1")
+                    .header("Upgrade-Insecure-Requests", "1")
+                    .get().build()
+            ).execute()
+        } catch (e: IOException) {
+            throw networkError(e)
+        }
+        val (html, finalUrl) = response.use {
+            if (!it.isSuccessful) throw IntendedErrorException(
+                R.string.error_facebook_http_format,
+                titleRes = R.string.error_video_unavailable_title,
+                formatArgs = listOf(it.code)
+            )
+            (it.body?.string() ?: "") to it.request.url.toString().substringBefore('?')
+        }
+        val unescape = { raw: String -> JSONObject("""{"v":"$raw"}""").getString("v") }
+        val hd = Regex(""""browser_native_hd_url":"((?:\\.|[^"\\])*)"""").find(html)?.groupValues?.get(1)?.let(unescape)?.takeIf { it.isNotBlank() }
+        val sd = Regex(""""browser_native_sd_url":"((?:\\.|[^"\\])*)"""").find(html)?.groupValues?.get(1)?.let(unescape)?.takeIf { it.isNotBlank() }
+        val chosen = (if (targetWidth <= 540) sd ?: hd else hd ?: sd)
+            ?: throw IntendedErrorException(
+                R.string.error_facebook_unavailable,
+                titleRes = R.string.error_video_unavailable_title
+            )
+        val thumb = Regex(""""preferred_thumbnail":\{"image":\{"uri":"((?:\\.|[^"\\])*)"""").find(html)?.groupValues?.get(1)?.let(unescape)
+            ?: Regex("""property="og:image" content="([^"]+)"""").find(html)?.groupValues?.get(1)?.replace("&amp;", "&")
+        val durationSec = Regex(""""playable_duration_in_ms":(\d+)""").find(html)?.groupValues?.get(1)?.toDoubleOrNull()?.div(1000.0) ?: 0.0
+        val width = Regex("""_(\d+)p\b""").find(chosen)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val caption = Regex("""property="og:description" content="([^"]+)"""").find(html)?.groupValues?.get(1)
+            ?.replace("&amp;", "&")?.replace("&quot;", "\"")?.replace("&#039;", "'")?.trim()?.takeIf { it.isNotBlank() }
+        val id = Regex("""/(?:reels?|videos)/(\d+)""").find(finalUrl)?.groupValues?.get(1)
+            ?: finalUrl.trimEnd('/').substringAfterLast('/')
+        return listOf(
+            MediaResult(
+                url = chosen,
+                isVideo = true,
+                thumbnailUrl = thumb,
+                width = width,
+                durationSec = durationSec,
+                reduced = chosen == sd && hd != null && width > 0,
+                baseName = "facebook_$id",
+                meta = PostMeta(null, caption, finalUrl, null, 0L),
+            )
+        )
+    }
 
     fun fetchProfilePage(username: String, cursor: String?, settings: AppSettings): ProfilePage {
         val html = if (cursor == null || lsd == null || username !in profileIds) profileHtml(username) else null
