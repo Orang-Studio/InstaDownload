@@ -11,8 +11,8 @@ android {
         applicationId = "com.oranges.instadownload"
         minSdk = 24  // Android 7.0 (Nougat)
         targetSdk = 36
-        versionCode = 24
-        versionName = "3.1.4-stories"
+        versionCode = 26
+        versionName = "3.2.0-stories"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
