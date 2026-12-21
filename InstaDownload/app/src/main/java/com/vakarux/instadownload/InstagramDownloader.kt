@@ -12,6 +12,7 @@ import okio.ByteString.Companion.encodeUtf8
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.text.Normalizer
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 import kotlin.math.abs
@@ -561,8 +562,13 @@ object InstagramDownloader {
             ?.optString("username")?.takeIf { it.isNotBlank() }
 
     private fun postBaseName(product: JSONObject, shortcode: String): String {
-        val desc = product.optJSONObject("caption")?.optString("text").orEmpty()
-            .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().take(30).trim().replace(' ', '_')
+        val rawCaption = product.optJSONObject("caption")?.optString("text").orEmpty()
+        val desc = Normalizer.normalize(rawCaption, Normalizer.Form.NFKC)
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .trim()
+            .takeSafe(30)
+            .trim()
+            .replace(' ', '_')
         return listOfNotNull(postUsername(product), desc.ifBlank { null }, if (desc.isBlank()) shortcode else shortcode.take(3))
             .joinToString("_")
     }

@@ -9,6 +9,13 @@ import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 
+internal fun String.takeSafe(maxCodePoints: Int = Int.MAX_VALUE): String = buildString {
+    this@takeSafe.codePoints()
+        .filter { it !in 0xD800..0xDFFF }
+        .limit(maxCodePoints.toLong())
+        .forEach(::appendCodePoint)
+}
+
 internal data class SaveOutcome(val fellBackToDefaultFolder: Boolean)
 
 internal fun saveToDownloads(
@@ -17,7 +24,7 @@ internal fun saveToDownloads(
     settings: AppSettings,
     treeUri: String? = settings.downloadTreeUri
 ): SaveOutcome {
-    val base = item.baseName.ifBlank { "instagram_${System.currentTimeMillis()}" }
+    val base = item.baseName.takeSafe().ifBlank { "instagram_${System.currentTimeMillis()}" }
     val fileName = if (item.isVideo) "$base.mp4" else "$base.jpg"
     val mimeType = if (item.isVideo) "video/mp4" else "image/jpeg"
     val (uri, fellBack) = try {
@@ -68,7 +75,7 @@ private fun saveTo(
             put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/InstaDownload")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
             item.meta?.let {
-                put(MediaStore.MediaColumns.TITLE, it.caption?.take(100) ?: base)
+                put(MediaStore.MediaColumns.TITLE, it.caption?.takeSafe(100)?.ifBlank { null } ?: base)
                 put(MediaStore.MediaColumns.ARTIST, it.username)
             }
         }
