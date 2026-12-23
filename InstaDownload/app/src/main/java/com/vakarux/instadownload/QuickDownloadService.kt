@@ -241,7 +241,7 @@ class QuickDownloadService : Service() {
             .build()
 
     private fun mainActivityPendingIntent(openLibrary: Boolean): PendingIntent {
-        val intent = Intent(this, MainActivity::class.java).apply {
+        val intent = Intent(this, HomeActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainActivity.EXTRA_OPEN_LIBRARY, openLibrary)
         }
@@ -251,7 +251,11 @@ class QuickDownloadService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
-
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        serviceScope.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
     override fun onDestroy() {
         serviceScope.cancel()
         super.onDestroy()

@@ -11,8 +11,8 @@ android {
         applicationId = "com.vakarux.instadownload"
         minSdk = 24  // Android 7.0 (Nougat)
         targetSdk = 36
-        versionCode = 26
-        versionName = "3.2.0"
+        versionCode = 27
+        versionName = "3.1.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -61,7 +61,6 @@ android {
     }
     testOptions {
         unitTests.isIncludeAndroidResources = false
-        unitTests.all { it.enabled = false }   // disable unit tests
     }
 }
 
@@ -102,15 +101,13 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
 
     // Testing dependencies
-    //testImplementation(libs.junit)
+    testImplementation(libs.junit)
     //testImplementation(libs.kotlinx.coroutines.test)
     //testImplementation(libs.androidx.core.testing)
-
     //androidTestImplementation(libs.androidx.junit)
     //androidTestImplementation(libs.androidx.espresso.core.v351)
     //androidTestImplementation(platform(libs.androidx.compose.bom.v20250900))
     //androidTestImplementation(libs.ui.test.junit4)
-
     debugImplementation(libs.ui.tooling)
     debugImplementation(libs.ui.test.manifest)
 }

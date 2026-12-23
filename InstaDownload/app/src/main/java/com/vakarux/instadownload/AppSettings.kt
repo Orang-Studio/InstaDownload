@@ -47,7 +47,7 @@ class AppSettings(context: Context) {
         set(value) = prefs.edit().putString("theme", value.name).apply()
 
     var quality: DownloadQuality
-        get() = enumValue(prefs.getString("quality", null), DownloadQuality.AUTO)
+        get() = enumValue(prefs.getString("quality", null), DownloadQuality.BEST)
         set(value) = prefs.edit().putString("quality", value.name).apply()
 
     var customWidth: Int
@@ -66,6 +66,24 @@ class AppSettings(context: Context) {
         get() = prefs.getString("profile_folder_name", null)
         set(value) = prefs.edit().putString("profile_folder_name", value).apply()
 
+    fun needsSetup(): Boolean {
+        val info = packageInfo()
+        return info.firstInstallTime >= info.lastUpdateTime &&
+            prefs.getLong("setup_install_time", 0) != info.firstInstallTime
+    }
+
+    fun finishSetup() = prefs.edit().putLong("setup_install_time", packageInfo().firstInstallTime).apply()
+    fun forgetInaccessibleFolders() {
+        if (appContext.contentResolver.persistedUriPermissions.isNotEmpty()) return
+        prefs.edit()
+            .remove("download_tree_uri")
+            .remove("download_folder_name")
+            .remove("profile_tree_uri")
+            .remove("profile_folder_name")
+            .apply()
+    }
+
+    private fun packageInfo() = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
     fun targetWidth(): Int = when (effectiveQuality()) {
         DownloadQuality.DATA_SAVER -> 0
         DownloadQuality.CUSTOM -> customWidth

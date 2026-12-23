@@ -336,11 +336,7 @@ fun DownloadsDialog(onDismiss: () -> Unit) {
                                         }
                                         Triple(deleted, permDenied, failed)
                                     }
-                                    if (permissionDenied == 0 && otherFailed == 0) {
-                                        DownloadHistory.clear(context)
-                                    } else {
-                                        DownloadHistory.removeAll(context, deletedUris)
-                                    }
+                                    DownloadHistory.removeAll(context, deletedUris)
                                     DownloadedFiles.clearCache()
                                     records = DownloadHistory.load(context)
                                     val message = when {
@@ -394,7 +390,6 @@ private fun DownloadRow(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val uriHandler = LocalUriHandler.current
     val handleClipboardLabel = stringResource(R.string.handle_clipboard_label)
     val captionClipboardLabel = stringResource(R.string.caption_clipboard_label)
     var captionExpanded by remember(record.uri) { mutableStateOf(false) }
@@ -505,15 +500,9 @@ private fun DownloadRow(
                         modifier = Modifier.padding(top = 4.dp)
                     )
                     meta?.url?.let { postUrl ->
-                        Text(
-                            postUrl,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .padding(top = 3.dp)
-                                .clickable { uriHandler.openUri(postUrl) }
+                        PostLinkRow(
+                            postUrl = postUrl,
+                            modifier = Modifier.padding(top = 3.dp)
                         )
                     } ?: Text(
                         stringResource(R.string.no_post_link),
@@ -641,7 +630,6 @@ private fun ColumnScope.MediaFrame(fullscreen: Boolean = false, content: @Compos
 @Composable
 private fun MediaPreview(record: DownloadRecord, fullscreen: Boolean, onFullscreenChange: (Boolean) -> Unit) {
     val context = LocalContext.current
-    val uriHandler = LocalUriHandler.current
     val handleClipboardLabel = stringResource(R.string.handle_clipboard_label)
     val captionClipboardLabel = stringResource(R.string.caption_clipboard_label)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -693,16 +681,9 @@ private fun MediaPreview(record: DownloadRecord, fullscreen: Boolean, onFullscre
             )
         }
         meta?.url?.let { postUrl ->
-            Text(
-                postUrl,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp)
-                    .clickable { uriHandler.openUri(postUrl) }
+            PostLinkRow(
+                postUrl = postUrl,
+                modifier = Modifier.padding(top = 4.dp)
             )
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -878,6 +859,49 @@ private fun ColumnScope.VideoPreview(
         controls(
             Modifier.fillMaxWidth().padding(top = 4.dp),
             MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PostLinkRow(postUrl: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val clipboardLabel = stringResource(R.string.post_link_clipboard_label)
+    val copyLink = {
+        copyDownloadText(
+            context = context,
+            label = clipboardLabel,
+            text = postUrl,
+            confirmation = R.string.post_link_copied
+        )
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Text(
+            postUrl,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .combinedClickable(
+                    onClick = { uriHandler.openUri(postUrl) },
+                    onLongClick = copyLink
+                )
+        )
+        Icon(
+            imageVector = AppIcons.ContentCopy,
+            contentDescription = stringResource(R.string.copy_post_link_description),
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .clickable(onClick = copyLink)
+                .padding(start = 6.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+                .size(16.dp)
         )
     }
 }

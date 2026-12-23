@@ -16,9 +16,9 @@
     <string name="quality_auto_label">Auto</string>
     <string name="quality_auto_description">Use Data Saver quality when Android Data Saver is on</string>
     <string name="quality_data_saver_label">Saver</string>
-    <string name="quality_data_saver_description">Use the smallest rendition Instagram provides</string>
+    <string name="quality_data_saver_description">Use the smallest file available</string>
     <string name="quality_best_label">Best</string>
-    <string name="quality_best_description">Use the highest-quality rendition available</string>
+    <string name="quality_best_description">Use the highest quality available</string>
     <string name="quality_custom_label">Custom</string>
     <string name="quality_custom_description">Pick a custom resolution. If one isn\'t found, uses the nearest.</string>
 
@@ -86,6 +86,9 @@
     <string name="caption_copied">Caption copied</string>
     <string name="handle_clipboard_label">Instagram handle</string>
     <string name="handle_copied">Instagram handle copied</string>
+    <string name="post_link_clipboard_label">Post link</string>
+    <string name="post_link_copied">Post link copied</string>
+    <string name="copy_post_link_description">Copy post link</string>
     <string name="items_count_format">%1$d items</string>
     <string name="data_saver_suffix_format"> · Data Saver %1$dpx</string>
 
@@ -126,7 +129,15 @@
     <string name="version_label_format">v%1$s</string>
     <string name="privacy_policy_label">Privacy policy</string>
 
+    <string name="app_icon_heading">App icon</string>
+    <string name="change_icon_title">Change app icon?</string>
+    <string name="change_icon_body">InstaDownload will close to change its icon. Open it again from your home screen or app list. The new icon can take a few seconds to show up.</string>
+    <string name="change_icon_button">Change and close</string>
+    <string name="icon_default_label">Default</string>
+    <string name="icon_oled_label">OLED</string>
+    <string name="icon_orange_label">Orange</string>
     <string name="settings_title">Settings</string>
+    <string name="setup_title">Set up downloads</string>
     <string name="download_location_heading">Download location</string>
     <string name="choose_folder_button">Choose folder</string>
     <string name="download_quality_heading">Download quality</string>

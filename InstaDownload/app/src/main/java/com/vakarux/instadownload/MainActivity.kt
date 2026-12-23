@@ -30,12 +30,14 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -46,6 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -62,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -80,7 +85,7 @@ private val IgPurpleDark = Color(0xFF2D1B2E)
 private val IgPinkDark   = Color(0xFF4A1428)
 private val IgOrangeDark = Color(0xFF3D1A0A)
 
-class MainActivity : ComponentActivity() {
+open class MainActivity : ComponentActivity() {
 
     private data class ErrorNotice(
         val message: String,
@@ -129,6 +134,7 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (appSettings.needsSetup()) appSettings.forgetInaccessibleFolders()
         selectedFolderName.value = appSettings.downloadFolderName
         sharedUrl.value = SharedUrl(handleSharedIntent(intent))
         if (savedInstanceState == null) showLibrary.value = intent.getBooleanExtra(EXTRA_OPEN_LIBRARY, false)
@@ -217,7 +223,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleSharedIntent(intent: Intent): String {
         if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-            val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: ""
+            val text = InstagramDownloader.extractUrl(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: "")
             if (isValidInstagramUrl(text)) return text
         }
         if (intent.action == Intent.ACTION_VIEW) {
@@ -251,12 +257,15 @@ class MainActivity : ComponentActivity() {
         var viewerIndex by remember { mutableStateOf<Int?>(null) }
         var downloadComplete by remember { mutableStateOf(false) }
         var showSettings by remember { mutableStateOf(false) }
+        var showSetup by remember { mutableStateOf(settings.needsSetup()) }
         var targetWidth by remember { mutableIntStateOf(settings.targetWidth()) }
+        var fetchKey by remember { mutableIntStateOf(0) }
         var profileToBrowse by remember { mutableStateOf<String?>(null) }
 
         LaunchedEffect(initialUrlKey) {
             if (initialUrl.isNotBlank()) {
                 url = initialUrl
+                fetchKey++
                 media = null
                 urlError = null
                 errorNotice = null
@@ -305,7 +314,7 @@ class MainActivity : ComponentActivity() {
             }
         )
 
-        LaunchedEffect(url, targetWidth) {
+        LaunchedEffect(url, targetWidth, fetchKey) {
             val trimmed = url.trim()
             if (trimmed.isBlank() || !isValidInstagramUrl(trimmed) || isStoryUrl(trimmed) ||
                 InstagramDownloader.isProfileUrl(trimmed)) {
@@ -345,6 +354,19 @@ class MainActivity : ComponentActivity() {
                 onThemeChanged = onThemeChanged,
                 onDismiss = {
                     showSettings = false
+                    targetWidth = settings.targetWidth()
+                }
+            )
+        }
+
+        if (showSetup) {
+            SetupDialog(
+                settings = settings,
+                selectedFolderName = selectedFolderName,
+                onChooseFolder = onChooseFolder,
+                onDismiss = {
+                    settings.finishSetup()
+                    showSetup = false
                     targetWidth = settings.targetWidth()
                 }
             )
@@ -421,8 +443,6 @@ class MainActivity : ComponentActivity() {
             ) {
 
                 Spacer(modifier = Modifier.height(16.dp))
-
-                // ── Hero ──────────────────────────────────────────
                 Box(
                     modifier = Modifier
                         .size(88.dp)
@@ -459,8 +479,6 @@ class MainActivity : ComponentActivity() {
                 )
 
                 Spacer(modifier = Modifier.height(40.dp))
-
-                // ── Input card ────────────────────────────────────
                 ElevatedCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
@@ -500,7 +518,8 @@ class MainActivity : ComponentActivity() {
                                         val pasted = clipboard.primaryClip
                                             ?.getItemAt(0)?.text?.toString() ?: ""
                                         if (pasted.isNotEmpty()) {
-                                            url = pasted
+                                            url = InstagramDownloader.extractUrl(pasted)
+                                            fetchKey++
                                             urlError = null
                                             media = null
                                             errorNotice = null
@@ -627,9 +646,11 @@ class MainActivity : ComponentActivity() {
                                             }
                                             delay(2500)
                                             downloadComplete = false
-                                            media = null
-                                            deselectedIndices = emptySet()
-                                            onDownloadsSaved()
+                                            if (media === items) {
+                                                media = null
+                                                deselectedIndices = emptySet()
+                                                onDownloadsSaved()
+                                            }
                                         } else {
                                             errorNotice = dlResult.exceptionOrNull().toErrorNotice(downloadFailedError)
                                         }
@@ -700,8 +721,6 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
-
-                // ── Preview (inline) ──────────────────────────────
                 AnimatedVisibility(
                     visible = media != null,
                     enter = fadeIn(tween(200)),
@@ -718,16 +737,33 @@ class MainActivity : ComponentActivity() {
                         )
                     ) {
                         Column(modifier = Modifier.padding(20.dp)) {
-                            Text(
-                                (if (items.size > 1) stringResource(R.string.items_count_format, items.size)
-                                    else stringResource(R.string.preview_label)) +
-                                    (items.firstOrNull { it.reduced }
-                                        ?.let { stringResource(R.string.data_saver_suffix_format, it.width) } ?: ""),
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    color = colorScheme.onSurface
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    (if (items.size > 1) stringResource(R.string.items_count_format, items.size)
+                                        else stringResource(R.string.preview_label)) +
+                                        (items.firstOrNull { it.reduced }
+                                            ?.let { stringResource(R.string.data_saver_suffix_format, it.width) } ?: ""),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = colorScheme.onSurface
+                                    ),
+                                    modifier = Modifier.weight(1f)
                                 )
-                            )
+                                if (items.size > 1) {
+                                    TextButton(onClick = {
+                                        deselectedIndices = if (deselectedIndices.isEmpty()) items.indices.toSet() else emptySet()
+                                    }) {
+                                        Text(
+                                            stringResource(if (deselectedIndices.isEmpty()) R.string.select_none_label else R.string.select_all_label),
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(modifier = Modifier.height(12.dp))
                             Row(
                                 modifier = Modifier
@@ -751,8 +787,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-
-                // ── Error card (copyable) ─────────────────────────
                 AnimatedVisibility(
                     visible = errorNotice != null,
                     enter = fadeIn(tween(200)),
@@ -882,12 +916,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-
                 Spacer(modifier = Modifier.height(16.dp))
-
-                // ── GitHub credit ─────────────────────────────────
                 GitHubCredit()
-
                 Spacer(modifier = Modifier.height(24.dp))
             }
 
@@ -977,8 +1007,6 @@ class MainActivity : ComponentActivity() {
         onThemeChanged: (AppTheme) -> Unit,
         onDismiss: () -> Unit
     ) {
-        var quality by remember { mutableStateOf(settings.quality) }
-        var customWidth by remember { mutableIntStateOf(settings.customWidth) }
         var haptics by remember { mutableStateOf(settings.hapticsEnabled) }
         var openLibrary by remember { mutableStateOf(settings.openLibraryAfterDownload) }
         var reverseCarouselOrder by remember { mutableStateOf(settings.reverseCarouselOrder) }
@@ -993,67 +1021,7 @@ class MainActivity : ComponentActivity() {
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                 ) {
-                    SettingsHeading(stringResource(R.string.download_location_heading))
-                    Text(selectedFolderName, style = MaterialTheme.typography.bodyLarge)
-                    OutlinedButton(
-                        onClick = onChooseFolder,
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                    ) { Text(stringResource(R.string.choose_folder_button)) }
-                    SettingsHeading(stringResource(R.string.download_quality_heading))
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                        DownloadQuality.entries.forEachIndexed { i, option ->
-                            SegmentedButton(
-                                selected = quality == option,
-                                onClick = {
-                                    quality = option
-                                    settings.quality = option
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(i, DownloadQuality.entries.size),
-                                colors = SegmentedButtonDefaults.colors(
-                                    activeContainerColor = MaterialTheme.colorScheme.primary,
-                                    activeContentColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                contentPadding = PaddingValues(horizontal = 4.dp),
-                                icon = {},
-                                label = { Text(stringResource(option.labelRes), maxLines = 1, style = MaterialTheme.typography.labelMedium) }
-                            )
-                        }
-                    }
-                    Text(
-                        stringResource(quality.descriptionRes),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp)
-                    )
-                    if (quality == DownloadQuality.CUSTOM) {
-                        var expanded by remember { mutableStateOf(false) }
-                        ExposedDropdownMenuBox(
-                            expanded = expanded,
-                            onExpandedChange = { expanded = it },
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = stringResource(R.string.resolution_px_format, customWidth),
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text(stringResource(R.string.resolution_label)) },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-                                modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                            )
-                            ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                                listOf(1080, 720, 640, 480, 320, 240).forEach { width ->
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.resolution_px_format, width)) },
-                                        onClick = {
-                                            customWidth = width
-                                            settings.customWidth = width
-                                            expanded = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    DownloadSettings(settings, selectedFolderName, onChooseFolder)
                     SettingsHeading(stringResource(R.string.appearance_heading))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1087,10 +1055,8 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically)
+                        {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(stringResource(R.string.reverse_carousel_order_label), style = MaterialTheme.typography.bodyLarge)
                             Text(stringResource(R.string.reverse_carousel_order_description), style = MaterialTheme.typography.bodySmall)
@@ -1110,10 +1076,161 @@ class MainActivity : ComponentActivity() {
                             onThemeChanged(option)
                         }
                     }
+                    SettingsHeading(stringResource(R.string.app_icon_heading))
+                    IconPicker()
                 }
             },
             confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.done_button)) } }
         )
+    }
+
+    @Composable
+    private fun SetupDialog(
+        settings: AppSettings,
+        selectedFolderName: String,
+        onChooseFolder: () -> Unit,
+        onDismiss: () -> Unit
+    ) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(dismissOnClickOutside = false),
+            title = { Text(stringResource(R.string.setup_title)) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    DownloadSettings(settings, selectedFolderName, onChooseFolder)
+                }
+            },
+            confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.done_button)) } }
+        )
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun DownloadSettings(settings: AppSettings, selectedFolderName: String, onChooseFolder: () -> Unit) {
+        var quality by remember { mutableStateOf(settings.quality) }
+        var customWidth by remember { mutableIntStateOf(settings.customWidth) }
+        SettingsHeading(stringResource(R.string.download_location_heading))
+        Text(selectedFolderName, style = MaterialTheme.typography.bodyLarge)
+        OutlinedButton(onClick = onChooseFolder, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(stringResource(R.string.choose_folder_button)) }
+        SettingsHeading(stringResource(R.string.download_quality_heading))
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            DownloadQuality.entries.forEachIndexed { i, option ->
+                SegmentedButton(
+                    selected = quality == option,
+                    onClick = {
+                        quality = option
+                        settings.quality = option
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(i, DownloadQuality.entries.size),
+                    colors = SegmentedButtonDefaults.colors(
+                        activeContainerColor = MaterialTheme.colorScheme.primary,
+                        activeContentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                    icon = {},
+                    label = { Text(stringResource(option.labelRes), maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+                )
+            }
+        }
+        Text(
+            stringResource(quality.descriptionRes),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+        if (quality == DownloadQuality.CUSTOM) {
+            var expanded by remember { mutableStateOf(false) }
+            ExposedDropdownMenuBox(
+                expanded = expanded,
+                onExpandedChange = { expanded = it },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+            ) {
+                OutlinedTextField(
+                    value = stringResource(R.string.resolution_px_format, customWidth),
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text(stringResource(R.string.resolution_label)) },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+                    modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                )
+                ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    listOf(1080, 720, 640, 480, 320, 240).forEach { width ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.resolution_px_format, width)) },
+                            onClick = {
+                                customWidth = width
+                                settings.customWidth = width
+                                expanded = false
+                            }
+                        )
+    }   }   }   }   }
+
+    @Composable
+    private fun IconPicker() {
+        val context = LocalContext.current
+        val current = remember { AppIcon.current(context) }
+        var chosen by remember { mutableStateOf<AppIcon?>(null) }
+        chosen?.let { icon ->
+            AlertDialog(
+                onDismissRequest = { chosen = null },
+                title = { Text(stringResource(R.string.change_icon_title)) },
+                text = { Text(stringResource(R.string.change_icon_body)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        icon.apply(context)
+                        finishAndRemoveTask()
+                    }) { Text(stringResource(R.string.change_icon_button)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { chosen = null }) { Text(stringResource(R.string.cancel_label)) }
+                }
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            AppIcon.entries.forEach { icon ->
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .selectable(selected = current == icon, role = Role.RadioButton) {
+                            if (current != icon) chosen = icon
+                        }
+                        .padding(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .border(
+                                3.dp,
+                                if (current == icon) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                CircleShape
+                            )
+                            .padding(5.dp)
+                            .clip(CircleShape)
+                    ) {
+                        listOf(icon.backgroundRes, icon.foregroundRes).forEach { layer ->
+                            Image(
+                                painterResource(layer),
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize().scale(1.5f)
+                            )
+                        }
+                    }
+                    Text(
+                        stringResource(icon.labelRes),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+        }
     }
 
     @Composable
@@ -1261,9 +1378,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun isValidInstagramUrl(url: String): Boolean =
-        Pattern.compile(
-            "^https?://(www\\.)?(instagram\\.com|instagr\\.am)/(p|reel|tv|share)/[A-Za-z0-9_-]+"
-        ).matcher(url).find() || isStoryUrl(url) || InstagramDownloader.isProfileUrl(url) ||
+        InstagramDownloader.isPostUrl(url) || isStoryUrl(url) || InstagramDownloader.isProfileUrl(url) ||
             InstagramDownloader.isFacebookUrl(url)
 
     private fun isStoryUrl(url: String): Boolean =

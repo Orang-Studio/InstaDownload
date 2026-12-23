@@ -3,8 +3,6 @@ name: Close spam
 on:
   issues:
     types: [opened, edited, reopened]
-  pull_request_target:
-    types: [opened, edited, synchronize, reopened]
   schedule:
     - cron: '0 */2 * * *'
   workflow_dispatch:

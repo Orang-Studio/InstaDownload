@@ -2,7 +2,7 @@ name: PR check
 
 on:
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, master, stories ]
   push:
 
 permissions:
@@ -23,6 +23,10 @@ jobs:
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
+        working-directory: InstaDownload
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest
         working-directory: InstaDownload
 
       - name: Build debug APK

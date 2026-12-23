@@ -1,7 +1,7 @@
 # Privacy Policy
 
 **InstaDownload** (package `com.vakarux.instadownload`), published by Vakarux / Orang Studio.
-Last updated: 2026-09-13.
+Last updated: 2026-12-23.
 
 ## What we collect
 
@@ -10,19 +10,22 @@ Nothing. InstaDownload has no accounts, no analytics, no advertising, no crash r
 ## What the app does with data
 
 - The Instagram URL you paste or share is sent directly from your device to Instagram's public servers to fetch the media. It is not sent anywhere else.
+- If you use a Facebook video or reel link, it is sent directly from your device to Facebook's servers in the same way.
 - Downloaded photos and videos are saved to the folder you choose on your device (Downloads/InstaDownload by default).
 - Settings (theme, quality, download folder, haptics) are stored locally on your device only.
 
 ## Permissions
 
-- **Internet**: fetch media from Instagram.
+- **Internet**: fetch media from Instagram and Facebook.
 - **Network state**: detect data saver mode to pick a lower quality.
 - **Storage** (Android 9 and below only): save files to your Downloads folder.
 - **Vibrate**: optional haptic feedback.
+- **Notifications**: show download progress and results.
+- **Foreground service**: keep downloads running while you use other apps.
 
 ## Third parties
 
-The only third party contacted is Instagram (Meta Platforms). Their handling of your requests is covered by [Meta's Privacy Policy](https://privacycenter.instagram.com/policy).
+The only third parties contacted are Instagram and, for Facebook links, Facebook. Both are run by Meta Platforms. Their handling of your requests is covered by [Meta's Privacy Policy](https://privacycenter.instagram.com/policy).
 
 ## Children
 

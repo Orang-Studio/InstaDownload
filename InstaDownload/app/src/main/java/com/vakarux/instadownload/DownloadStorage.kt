@@ -30,7 +30,7 @@ internal fun saveToDownloads(
     val (uri, fellBack) = try {
         saveTo(item, context, treeUri, fileName, mimeType) to false
     } catch (e: Exception) {
-        if (treeUri == null || treeUri != settings.downloadTreeUri) throw e
+        if (treeUri == null || treeUri != settings.downloadTreeUri || canWriteTo(context, treeUri)) throw e
         settings.downloadTreeUri = null
         settings.downloadFolderName = AppSettings.DEFAULT_FOLDER_NAME
         saveTo(item, context, null, fileName, mimeType) to true
@@ -40,6 +40,23 @@ internal fun saveToDownloads(
         item.width.takeIf { it < Int.MAX_VALUE } ?: 0, item.height, item.durationSec
     ))
     return SaveOutcome(fellBack)
+}
+
+private fun canWriteTo(context: Context, downloadTreeUri: String): Boolean = runCatching {
+    val treeUri = Uri.parse(downloadTreeUri)
+    val folder = DocumentsContract.buildDocumentUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
+    context.contentResolver.persistedUriPermissions.any { it.uri == treeUri && it.isWritePermission } &&
+        context.contentResolver.query(
+            folder, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null
+        )?.use { it.moveToFirst() } == true
+}.getOrDefault(false)
+
+internal fun freeFile(dir: java.io.File, fileName: String): java.io.File {
+    val base = fileName.substringBeforeLast('.')
+    val extension = fileName.substringAfterLast('.')
+    return generateSequence(0) { it + 1 }
+        .map { java.io.File(dir, if (it == 0) fileName else "$base ($it).$extension") }
+        .first { !it.exists() }
 }
 
 private fun saveTo(
@@ -61,9 +78,11 @@ private fun saveTo(
         val fileUri = DocumentsContract.createDocument(
             context.contentResolver, parent, mimeType, fileName
         ) ?: throw Exception(context.getString(R.string.error_create_file_in_folder))
-        context.contentResolver.openOutputStream(fileUri)?.use { out ->
-            InstagramDownloader.downloadToStream(mediaUrl, out)
-        } ?: throw Exception(context.getString(R.string.error_write_to_folder))
+        cleanupOnFailure({ DocumentsContract.deleteDocument(context.contentResolver, fileUri) }) {
+            context.contentResolver.openOutputStream(fileUri)?.use { out ->
+                InstagramDownloader.downloadToStream(mediaUrl, out)
+            } ?: throw Exception(context.getString(R.string.error_write_to_folder))
+        }
         if (!isVideo) tagJpeg(item.meta) {
             context.contentResolver.openFileDescriptor(fileUri, "rw")?.use(it)
         }
@@ -83,23 +102,29 @@ private fun saveTo(
         val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val uri = resolver.insert(collection, values)
             ?: throw Exception(context.getString(R.string.error_create_file_in_downloads))
-        resolver.openOutputStream(uri)?.use { out ->
-            InstagramDownloader.downloadToStream(mediaUrl, out)
+        cleanupOnFailure({ resolver.delete(uri, null, null) }) {
+            resolver.openOutputStream(uri)?.use { out ->
+                InstagramDownloader.downloadToStream(mediaUrl, out)
+            } ?: throw Exception(context.getString(R.string.error_create_file_in_downloads))
+            if (!isVideo) tagJpeg(item.meta) { resolver.openFileDescriptor(uri, "rw")?.use(it) }
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
         }
-        if (!isVideo) tagJpeg(item.meta) { resolver.openFileDescriptor(uri, "rw")?.use(it) }
-        values.clear()
-        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
         return uri
     } else {
         try {
             val dir = java.io.File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "InstaDownload"
             ).apply { mkdirs() }
-            val file = java.io.File(dir, fileName)
-            file.outputStream().use { InstagramDownloader.downloadToStream(mediaUrl, it) }
-            if (!isVideo) tagJpeg(item.meta) {
-                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE).use(it)
+            val file = freeFile(dir, fileName)
+            val part = java.io.File(dir, "${file.name}.part")
+            cleanupOnFailure({ part.delete() }) {
+                part.outputStream().use { InstagramDownloader.downloadToStream(mediaUrl, it) }
+                if (!isVideo) tagJpeg(item.meta) {
+                    ParcelFileDescriptor.open(part, ParcelFileDescriptor.MODE_READ_WRITE).use(it)
+                }
+                if (!part.renameTo(file)) throw Exception(context.getString(R.string.error_create_file_in_downloads))
             }
             return Uri.fromFile(file)
         } catch (e: SecurityException) {
@@ -111,6 +136,14 @@ private fun saveTo(
         }
     }
 }
+
+internal inline fun <T> cleanupOnFailure(cleanup: () -> Unit, block: () -> T): T =
+    try {
+        block()
+    } catch (e: Throwable) {
+        runCatching { cleanup() }
+        throw e
+    }
 
 private fun tagJpeg(meta: PostMeta?, withFd: ((ParcelFileDescriptor) -> Unit) -> Unit) {
     if (meta == null) return
