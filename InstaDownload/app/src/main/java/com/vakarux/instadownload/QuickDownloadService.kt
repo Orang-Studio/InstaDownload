@@ -110,6 +110,7 @@ class QuickDownloadService : Service() {
         startForeground(NOTIFICATION_ID, batchNotification(_batch.value!!))
         batchJob = serviceScope.launch {
             val settings = AppSettings(this@QuickDownloadService)
+            val session = SessionStore(this@QuickDownloadService).session
             val update = { change: (BatchState) -> BatchState ->
                 _batch.value = change(_batch.value!!)
                 runCatching {
@@ -121,7 +122,7 @@ class QuickDownloadService : Service() {
                 codes.forEachIndexed { i, code ->
                     ensureActive()
                     val items = runCatching {
-                        InstagramDownloader.getMediaItems("https://www.instagram.com/p/$code/", settings.targetWidth())
+                        InstagramDownloader.getMediaItems("https://www.instagram.com/p/$code/", settings.targetWidth(), session)
                     }.getOrElse {
                         update { it.copy(failed = it.failed + counts[i]) }
                         return@forEachIndexed
@@ -241,7 +242,7 @@ class QuickDownloadService : Service() {
             .build()
 
     private fun mainActivityPendingIntent(openLibrary: Boolean): PendingIntent {
-        val intent = Intent(this, MainActivity::class.java).apply {
+        val intent = Intent(this, HomeActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainActivity.EXTRA_OPEN_LIBRARY, openLibrary)
         }
@@ -251,6 +252,12 @@ class QuickDownloadService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        serviceScope.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
 
     override fun onDestroy() {
         serviceScope.cancel()

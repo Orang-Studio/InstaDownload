@@ -12,6 +12,8 @@ import okio.ByteString.Companion.encodeUtf8
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.text.Normalizer
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 import kotlin.math.abs
@@ -85,10 +87,12 @@ private class StaleQueryException(message: String) : Exception(message)
 object InstagramDownloader {
 
     private val SHORTCODE_REGEX = Pattern.compile(
-        "(?:instagram\\.com|instagr\\.am)/(reel|reels|p|tv)/([A-Za-z0-9_-]+)"
+        "(?:instagram\\.com|instagr\\.am)/(?:(?!(?:share|stories)/)[A-Za-z0-9_.]+/)?(reel|reels|p|tv)/(?!audio/)([A-Za-z0-9_-]+)"
     )
+    private val URL_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+    private val INSTAGRAM_HOST_REGEX = Regex("""^https?://(?:www\.)?(?:instagram\.com|instagr\.am)/""", RegexOption.IGNORE_CASE)
     private val STORY_REGEX = Pattern.compile(
-        "(?:instagram\\.com|instagr\\.am)/stories/(?!highlights/)([A-Za-z0-9._]+)/([0-9]+)"
+        "(?:instagram\\.com|instagr\\.am)/stories/(?!highlights(?:[/?#]|$))([A-Za-z0-9._]+)(?:/([0-9]+))?"
     )
     private val HIGHLIGHT_REGEX = Pattern.compile(
         "(?:instagram\\.com|instagr\\.am)/stories/highlights/([0-9]+)"
@@ -108,14 +112,14 @@ object InstagramDownloader {
 
     private val cookieStore = mutableMapOf<String, MutableList<Cookie>>()
     private val cookieJar = object : CookieJar {
-        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>): Unit = synchronized(cookieStore) {
             cookieStore.getOrPut(url.host) { mutableListOf() }.apply {
                 removeAll { c -> cookies.any { it.name == c.name } }
                 addAll(cookies)
             }
         }
         override fun loadForRequest(url: HttpUrl): List<Cookie> =
-            cookieStore[url.host] ?: emptyList()
+            synchronized(cookieStore) { cookieStore[url.host]?.toList() ?: emptyList() }
     }
 
     private val client = OkHttpClient.Builder()
@@ -136,8 +140,8 @@ object InstagramDownloader {
     private const val IG_EPOCH_MS = 1314220021721L
 
     private var lsd: String? = null
-    private val profileIds = mutableMapOf<String, String>()
-    private val profilePics = mutableMapOf<String, String>()
+    private val profileIds: MutableMap<String, String> = ConcurrentHashMap()
+    private val profilePics: MutableMap<String, String> = ConcurrentHashMap()
 
     fun getMediaItems(
         sharedUrl: String,
@@ -159,11 +163,19 @@ object InstagramDownloader {
             )
             return highlightReel(id, s, targetWidth)
         }
-        extractStoryMediaId(postUrl)?.let { mediaId ->
+        if (STORY_REGEX.matcher(postUrl).find()) {
             val s = session ?: throw IntendedErrorException(
                 R.string.error_stories_login_required,
                 titleRes = R.string.error_login_required_short_title,
                 suggestLogin = true
+            )
+            val mediaId = extractStoryMediaId(postUrl) ?: return try {
+                storyReel(postUrl, null, s, targetWidth)
+            } catch (e: IOException) {
+                throw networkError(e)
+            } ?: throw IntendedErrorException(
+                R.string.error_no_active_story,
+                titleRes = R.string.error_content_unavailable_title
             )
             if (allStories) runCatching { storyReel(postUrl, mediaId, s, targetWidth) }.getOrNull()?.let { return it }
             return tryMediaInfoApi(mediaId, s, targetWidth)
@@ -262,12 +274,12 @@ object InstagramDownloader {
         session.userId?.let { "ds_user_id=$it" },
     ).joinToString("; ")
 
-    private fun storyReel(storyUrl: String, mediaId: String, session: IgSession, targetWidth: Int): List<MediaResult>? {
+    private fun storyReel(storyUrl: String, mediaId: String?, session: IgSession, targetWidth: Int): List<MediaResult>? {
         val username = STORY_REGEX.matcher(storyUrl).takeIf { it.find() }?.group(1) ?: return null
         val items = (storyPageData("stories/$username/?r=1", "xdt_api__v1__feed__reels_media", session) as? JSONObject)
             ?.optJSONArray("reels_media")?.optJSONObject(0)?.optJSONArray("items")
             ?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }
-            ?.takeIf { list -> list.any { it.optString("pk") == mediaId } }
+            ?.takeIf { list -> mediaId == null || list.any { it.optString("pk") == mediaId } }
             ?: return null
 
         return items.mapNotNull { item ->
@@ -421,6 +433,11 @@ object InstagramDownloader {
         if (resp.isRedirect) {
             val location = resp.header("Location").orEmpty()
             resp.close()
+            if (location.contains("/accounts/login")) throw IntendedErrorException(
+                R.string.error_session_expired,
+                titleRes = R.string.error_session_expired_title,
+                suggestLogin = true
+            )
             throw Exception("Media info HTTP ${resp.code}: redirected to $location")
         }
 
@@ -450,6 +467,10 @@ object InstagramDownloader {
             ?: throw Exception("Media info HTTP ${resp.code}: bad JSON — ${body.take(150)}")
         val item = json.optJSONArray("items")?.optJSONObject(0) ?: run {
             val msg = json.optString("message").ifBlank { "no media returned" }
+            if (msg.contains("geoblock", ignoreCase = true)) throw IntendedErrorException(
+                R.string.error_region_blocked,
+                titleRes = R.string.error_content_unavailable_title
+            )
             if (resp.code == 404 || msg.contains("not found", ignoreCase = true) ||
                 msg.contains("not authorized", ignoreCase = true) ||
                 msg.contains("private", ignoreCase = true)
@@ -560,6 +581,11 @@ object InstagramDownloader {
 
     fun isProfileUrl(url: String): Boolean = extractProfileUsername(url) != null
 
+    fun extractUrl(text: String): String = URL_REGEX.find(text)?.value ?: text.trim()
+
+    fun isPostUrl(url: String): Boolean = INSTAGRAM_HOST_REGEX.containsMatchIn(url) &&
+        (SHARE_REGEX.containsMatchIn(url) || SHORTCODE_REGEX.matcher(url).find())
+
     fun isFacebookUrl(url: String): Boolean = FACEBOOK_REGEX.containsMatchIn(url.trim())
 
     private fun tryFacebookVideo(url: String, targetWidth: Int): List<MediaResult> {
@@ -603,8 +629,19 @@ object InstagramDownloader {
         val width = Regex("""_(\d+)p\b""").find(chosen)?.groupValues?.get(1)?.toIntOrNull() ?: 0
         val caption = Regex("""property="og:description" content="([^"]+)"""").find(html)?.groupValues?.get(1)
             ?.replace("&amp;", "&")?.replace("&quot;", "\"")?.replace("&#039;", "'")?.trim()?.takeIf { it.isNotBlank() }
-        val id = Regex("""/(?:reels?|videos)/(\d+)""").find(finalUrl)?.groupValues?.get(1)
-            ?: finalUrl.trimEnd('/').substringAfterLast('/')
+        val postUrl = if (finalUrl.contains("/share/")) {
+            Regex("""property="og:url" content="([^"]+)"""")
+                .find(html)
+                ?.groupValues?.get(1)
+                ?.replace("&amp;", "&")
+                ?.substringBefore('?')
+                ?.takeIf { it.isNotBlank() && !it.contains("/share/") }
+                ?: finalUrl
+        } else {
+            finalUrl
+        }
+        val id = Regex("""/(?:reels?|videos)/(\d+)""").find(postUrl)?.groupValues?.get(1)
+            ?: postUrl.trimEnd('/').substringAfterLast('/')
         return listOf(
             MediaResult(
                 url = chosen,
@@ -614,7 +651,7 @@ object InstagramDownloader {
                 durationSec = durationSec,
                 reduced = chosen == sd && hd != null && width > 0,
                 baseName = "facebook_$id",
-                meta = PostMeta(null, caption, finalUrl, null, 0L),
+                meta = PostMeta(null, caption, postUrl, null, 0L),
             )
         )
     }
@@ -719,7 +756,9 @@ object InstagramDownloader {
             .put("first", 12)
             .put("id", profileIds.getValue(username))
         query.substringAfter('\n').split(',').filter { it.isNotBlank() }.forEach { variables.put(it, false) }
-        val csrf = cookieStore["www.instagram.com"]?.firstOrNull { it.name == "csrftoken" }?.value.orEmpty()
+        val csrf = synchronized(cookieStore) {
+            cookieStore["www.instagram.com"]?.firstOrNull { it.name == "csrftoken" }?.value.orEmpty()
+        }
         val response = try {
             client.newCall(
                 Request.Builder()
@@ -867,8 +906,13 @@ object InstagramDownloader {
             ?.optString("username")?.takeIf { it.isNotBlank() }
 
     private fun postBaseName(product: JSONObject, shortcode: String): String {
-        val desc = product.optJSONObject("caption")?.optString("text").orEmpty()
-            .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().take(30).trim().replace(' ', '_')
+        val rawCaption = product.optJSONObject("caption")?.optString("text").orEmpty()
+        val desc = Normalizer.normalize(rawCaption, Normalizer.Form.NFKC)
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .trim()
+            .takeSafe(30)
+            .trim()
+            .replace(' ', '_')
         return listOfNotNull(postUsername(product), desc.ifBlank { null }, if (desc.isBlank()) shortcode else shortcode.take(3))
             .joinToString("_")
     }
@@ -916,10 +960,11 @@ object InstagramDownloader {
         .get().build()
 
     fun downloadToStream(url: String, out: java.io.OutputStream) {
-        val response = client.newCall(mediaRequest(url)).execute()
-        if (!response.isSuccessful) throw Exception("Download HTTP ${response.code}")
-        response.body?.byteStream()?.copyTo(out)
-            ?: throw Exception("Empty download body")
+        client.newCall(mediaRequest(url)).execute().use { response ->
+            if (!response.isSuccessful) throw Exception("Download HTTP ${response.code}")
+            response.body?.byteStream()?.copyTo(out)
+                ?: throw Exception("Empty download body")
+        }
     }
 
     fun contentLength(url: String): Long =
@@ -928,9 +973,10 @@ object InstagramDownloader {
         }
 
     fun fetchBytes(url: String): ByteArray {
-        val response = client.newCall(mediaRequest(url)).execute()
-        if (!response.isSuccessful) throw Exception("Preview HTTP ${response.code}")
-        return response.body?.bytes() ?: throw Exception("Empty preview body")
+        return client.newCall(mediaRequest(url)).execute().use { response ->
+            if (!response.isSuccessful) throw Exception("Preview HTTP ${response.code}")
+            response.body?.bytes() ?: throw Exception("Empty preview body")
+        }
     }
 
     // /share is just a redirect
@@ -947,7 +993,7 @@ object InstagramDownloader {
         val m = SHORTCODE_REGEX.matcher(url)
         return if (m.find()) {
             InstagramPostRef(
-                route = m.group(1)!!,
+                route = m.group(1)!!.let { if (it == "reels") "reel" else it },
                 shortcode = m.group(2)!!.take(11)
             )
         } else null

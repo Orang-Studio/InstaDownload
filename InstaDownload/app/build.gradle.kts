@@ -11,8 +11,8 @@ android {
         applicationId = "com.oranges.instadownload"
         minSdk = 24  // Android 7.0 (Nougat)
         targetSdk = 36
-        versionCode = 26
-        versionName = "3.2.0-stories"
+        versionCode = 27
+        versionName = "3.1.5-stories"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -61,7 +61,6 @@ android {
     }
     testOptions {
         unitTests.isIncludeAndroidResources = false
-        unitTests.all { it.enabled = false }   // disable unit tests
     }
 }
 
@@ -104,7 +103,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
 
     // Testing dependencies
-    //testImplementation(libs.junit)
+    testImplementation(libs.junit)
     //testImplementation(libs.kotlinx.coroutines.test)
     //testImplementation(libs.androidx.core.testing)
 

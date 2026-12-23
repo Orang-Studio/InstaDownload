@@ -435,7 +435,7 @@ fun ProfileBrowser(
         }
     }
 
-    previewPost?.let { PostPreview(it, targetWidth) { previewPost = null } }
+    previewPost?.let { PostPreview(it, targetWidth, session) { previewPost = null } }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -683,11 +683,11 @@ private fun PostCell(post: ProfilePost, isSelected: Boolean, onToggle: () -> Uni
 }
 
 @Composable
-private fun PostPreview(post: ProfilePost, targetWidth: Int, onDismiss: () -> Unit) {
+private fun PostPreview(post: ProfilePost, targetWidth: Int, session: IgSession?, onDismiss: () -> Unit) {
     val items by produceState<List<MediaResult>?>(null, post.code) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                InstagramDownloader.getMediaItems("https://www.instagram.com/p/${post.code}/", targetWidth)
+                InstagramDownloader.getMediaItems("https://www.instagram.com/p/${post.code}/", targetWidth, session)
             }.getOrNull()
         }
     }

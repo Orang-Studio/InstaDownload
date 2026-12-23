@@ -18,6 +18,4 @@ Permissions:
 
 Privacy policy: https://github.com/Orang-Studio/InstaDownload/blob/main/PRIVACY.md
 
-Privacy policy: https://github.com/Orang-Studio/InstaDownload/blob/main/PRIVACY.md
-
 Source code: https://github.com/Orang-Studio/InstaDownload

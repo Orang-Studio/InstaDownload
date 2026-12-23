@@ -12,7 +12,7 @@ class QuickDownloadActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        intent?.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let { url ->
+        intent?.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let(InstagramDownloader::extractUrl)?.let { url ->
             val serviceIntent = Intent(this, QuickDownloadService::class.java).apply {
                 action = QuickDownloadService.ACTION_DOWNLOAD
                 putExtra(QuickDownloadService.EXTRA_URL, url)

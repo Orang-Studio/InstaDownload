@@ -1,0 +1,1 @@
+Choose your app icon (default, OLED or orange), first-time setup for folder and quality, copy a post link from the library, failed downloads no longer leave broken files behind, and cleaner file names. Bulk downloads and previews now use your login, logging out fully clears Instagram, and story links without a number work.

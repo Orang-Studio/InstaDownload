@@ -16,9 +16,9 @@
     <string name="quality_auto_label">Auto</string>
     <string name="quality_auto_description">Use Data Saver quality when Android Data Saver is on</string>
     <string name="quality_data_saver_label">Saver</string>
-    <string name="quality_data_saver_description">Use the smallest rendition Instagram provides</string>
+    <string name="quality_data_saver_description">Use the smallest file available</string>
     <string name="quality_best_label">Best</string>
-    <string name="quality_best_description">Use the highest-quality rendition available</string>
+    <string name="quality_best_description">Use the highest quality available</string>
     <string name="quality_custom_label">Custom</string>
     <string name="quality_custom_description">Pick a custom resolution. If one isn\'t found, uses the nearest.</string>
 
@@ -33,7 +33,7 @@
     <string name="highlights_login_hint">Log in to Instagram in Settings to see highlights</string>
     <string name="highlights_error_format">Could not load highlights: %1$s</string>
     <string name="story_login_title">Stories require a login</string>
-    <string name="story_login_body">Only logged-in accounts can see Stories on Instagram. You sign in here in the app, so your details never leave your device. Reels and posts download as usual, no login.</string>
+    <string name="story_login_body">Only logged-in accounts can see Stories on Instagram. You sign in on Instagram\'s own page, and your login is only ever sent to Instagram. Reels and posts download as usual, no login.</string>
     <string name="login_title">Logging in</string>
     <string name="cancel">Cancel</string>
     <string name="login_to_instagram_button">Log in to Instagram</string>
@@ -98,6 +98,9 @@
     <string name="caption_copied">Caption copied</string>
     <string name="handle_clipboard_label">Instagram handle</string>
     <string name="handle_copied">Instagram handle copied</string>
+    <string name="post_link_clipboard_label">Post link</string>
+    <string name="post_link_copied">Post link copied</string>
+    <string name="copy_post_link_description">Copy post link</string>
     <string name="items_count_format">%1$d items</string>
     <string name="data_saver_suffix_format"> · Data Saver %1$dpx</string>
 
@@ -125,6 +128,8 @@
     <string name="error_highlight_unavailable">Could not load this highlight. It may have been deleted, or your Instagram session may have expired.</string>
     <string name="error_session_expired_title">Session expired</string>
     <string name="error_session_expired">Your Instagram session has expired or was rejected. Log in again to continue.</string>
+    <string name="error_region_blocked">Instagram doesn\'t allow this post for your account or region.</string>
+    <string name="error_no_active_story">This account has no active stories right now, or your account can\'t see them. If you believe this is wrong, log in again.</string>
     <string name="error_content_unavailable_title">Content unavailable</string>
     <string name="error_content_unavailable">This post or story could not be accessed with your logged-in account. It may be deleted, expired, or from a private account you don\'t follow.</string>
     <string name="error_account_not_found_title">Account not found</string>
@@ -147,7 +152,15 @@
     <string name="version_label_format">v%1$s</string>
     <string name="privacy_policy_label">Privacy policy</string>
 
+    <string name="app_icon_heading">App icon</string>
+    <string name="change_icon_title">Change app icon?</string>
+    <string name="change_icon_body">InstaDownload will close to change its icon. Open it again from your home screen or app list. The new icon can take a few seconds to show up.</string>
+    <string name="change_icon_button">Change and close</string>
+    <string name="icon_default_label">Default</string>
+    <string name="icon_oled_label">OLED</string>
+    <string name="icon_orange_label">Orange</string>
     <string name="settings_title">Settings</string>
+    <string name="setup_title">Set up downloads</string>
     <string name="download_location_heading">Download location</string>
     <string name="choose_folder_button">Choose folder</string>
     <string name="download_quality_heading">Download quality</string>
