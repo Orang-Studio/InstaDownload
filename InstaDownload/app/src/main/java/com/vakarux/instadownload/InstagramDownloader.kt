@@ -125,6 +125,7 @@ object InstagramDownloader {
         .cookieJar(cookieJar)
         .build()
     private val sessionClient = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
+    private val sessionNoRedirectClient = sessionClient.newBuilder().followRedirects(false).build()
 
     private val MOBILE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) " +
             "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -202,18 +203,29 @@ object InstagramDownloader {
         }
 
         if (session != null) {
-            try {
+            val apiError = try {
                 return tryMediaInfoApi(shortcodeToMediaId(post.shortcode), session, targetWidth)
-            } catch (e: IntendedErrorException) {
-                throw e
             } catch (e: IOException) {
                 throw networkError(e)
+            } catch (e: IntendedErrorException) {
+                if (e.messageRes == R.string.error_rate_limited_account) throw e
+                e
             } catch (e: Exception) {
+                e
+            }
+
+            try {
+                return tryAuthenticatedPostPage(post, session, targetWidth)
+            } catch (e: IOException) {
+                throw networkError(e)
+            } catch (pageErr: Exception) {
+                if (apiError is IntendedErrorException) throw apiError
                 throw Exception(
                     "Could not fetch this post.\n\n" +
                         "Post page: $postPageError\n" +
-                        "Logged-in API: ${e.message}",
-                    e
+                        "Logged-in API: ${apiError.message}\n" +
+                        "Logged-in page: ${pageErr.message}",
+                    apiError
                 )
             }
         }
@@ -386,16 +398,30 @@ object InstagramDownloader {
 
     private fun tryMediaInfoApi(mediaId: String, session: IgSession, targetWidth: Int): List<MediaResult> {
         val resp = try {
-            sessionClient.newCall(
+            sessionNoRedirectClient.newCall(
                 Request.Builder()
                     .url("https://www.instagram.com/api/v1/media/$mediaId/info/")
                     .header("User-Agent", DESKTOP_UA)
+                    .header("Accept", "*/*")
                     .header("X-IG-App-ID", IG_APP_ID)
+                    .header("X-CSRFToken", session.csrfToken.orEmpty())
+                    .header("X-Requested-With", "XMLHttpRequest")
+                    .header("Origin", "https://www.instagram.com")
+                    .header("Referer", "https://www.instagram.com/")
+                    .header("Sec-Fetch-Dest", "empty")
+                    .header("Sec-Fetch-Mode", "cors")
+                    .header("Sec-Fetch-Site", "same-origin")
                     .header("Cookie", sessionCookie(session))
                     .get().build()
             ).execute()
         } catch (e: IOException) {
             throw networkError(e)
+        }
+
+        if (resp.isRedirect) {
+            val location = resp.header("Location").orEmpty()
+            resp.close()
+            throw Exception("Media info HTTP ${resp.code}: redirected to $location")
         }
 
         val body = resp.use { it.body?.string().orEmpty() }
@@ -789,6 +815,25 @@ object InstagramDownloader {
             }
         }
         throw NoPublicMediaException("Post HTTP ${response.code}: no public media found")
+    }
+
+    private fun tryAuthenticatedPostPage(
+        post: InstagramPostRef,
+        session: IgSession,
+        targetWidth: Int,
+    ): List<MediaResult> {
+        val html = sessionHtml("${post.route}/${post.shortcode}/", session)
+            ?: throw Exception("Authenticated post page: empty body")
+        val expectedMediaId = shortcodeToMediaId(post.shortcode)
+        for (match in SJS_SCRIPT.findAll(html)) {
+            val raw = match.groupValues[1]
+            if (!raw.contains(expectedMediaId)) continue
+            val json = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+            val product = findPublicProduct(json, expectedMediaId) ?: continue
+            extractProductMedia(product, targetWidth, postBaseName(product, post.shortcode), postMeta(product, post))
+                .takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        throw Exception("Authenticated post page: no media found for $expectedMediaId")
     }
 
     private val SCRIPT_END = "</script>".encodeUtf8()

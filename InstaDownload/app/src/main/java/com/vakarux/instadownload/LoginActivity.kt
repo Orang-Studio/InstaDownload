@@ -27,10 +27,8 @@ class LoginActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         sessionStore = SessionStore(this)
 
-        CookieManager.getInstance().apply {
+        val cookieManager = CookieManager.getInstance().apply {
             setAcceptCookie(true)
-            removeAllCookies(null)
-            flush()
         }
 
         val webView = WebView(this).apply {
@@ -40,14 +38,20 @@ class LoginActivity : ComponentActivity() {
             )
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            cookieManager.setAcceptThirdPartyCookies(this, true)
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    captureSessionIfPresent()
+                    captureSessionIfPresent(url)
                 }
             }
-            loadUrl("https://www.instagram.com/accounts/login/")
+        }
+
+        cookieManager.removeAllCookies {
+            cookieManager.flush()
+            webView.post {
+                webView.loadUrl("https://www.instagram.com/accounts/login/")
+            }
         }
 
         val theme = AppSettings(this).theme
@@ -78,9 +82,10 @@ class LoginActivity : ComponentActivity() {
         })
     }
 
-    private fun captureSessionIfPresent() {
-        val cookies = CookieManager.getInstance()
-            .getCookie("https://www.instagram.com") ?: return
+    private fun captureSessionIfPresent(url: String?) {
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.flush()
+        val cookies = cookieManager.getCookie("https://www.instagram.com") ?: return
 
         val map = cookies.split(";")
             .mapNotNull { part ->
@@ -91,11 +96,13 @@ class LoginActivity : ComponentActivity() {
             .toMap()
 
         val sessionId = map["sessionid"]
-        if (!sessionId.isNullOrEmpty()) {
+        val userId = map["ds_user_id"]
+        val leftLogin = url != null && !url.contains("/accounts/login", ignoreCase = true)
+        if (!sessionId.isNullOrEmpty() && (!userId.isNullOrEmpty() || leftLogin)) {
             sessionStore.save(
                 sessionId = sessionId,
                 csrfToken = map["csrftoken"],
-                userId = map["ds_user_id"]
+                userId = userId
             )
             setResult(RESULT_OK)
             finish()
